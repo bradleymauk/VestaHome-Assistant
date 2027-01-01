@@ -15,33 +15,30 @@ test('Note cards and the workspace join the same read without borrowing the orig
   assert.deepEqual(await workspaceRead,{revision:2});
 });
 
-test('A Note card suggestion verifies the exact visible Note and discards a retired Current reply',async()=>{
+test('A Note card suggestion verifies the exact visible identity without reading Current and discards retired replies',async()=>{
   const f=hass(),calls=[];
-  const frame={version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('Blank'))};
-  const reply={target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,revision:1,visible:true,frame};
+  const reply={boards:{version:2,revision:'1',boards:[],areas:[],baseline:'a'.repeat(64),preferred_entry_id:null,recovery:null},
+    note:{target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,revision:1,visible:true,device_id:null,profile:{appearance:'Black',area_id:null}}};
   f.value.callWS=async request=>{
     calls.push(request);
-    if(request.type==='vestahome/capabilities')return {boards:[],logical_values:['Blank']};
-    assert.deepEqual(request,{type:'vestahome/current',product:'Note',entry_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID});
+    assert.deepEqual(request,{type:'vestahome/board_management',action:'read_workspace'});
     return reply;
   };
   try{
     assert.equal(prepareDashboardCard(f.value,VIRTUAL_NOTE_WORKSPACE_TARGET_ID),true);
     assert.deepEqual(await dashboardCardStub(f.value),{entry_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID});
-    reply.visible=false;
+    reply.note.visible=false;
     assert.deepEqual(await dashboardCardStub(f.value),{});
-    assert.equal(calls.length,4);
+    assert.equal(calls.length,2);
     let start,release;
     const started=new Promise(resolve=>{start=resolve;});
-    f.value.callWS=request=>request.type==='vestahome/capabilities'
-      ? Promise.resolve({boards:[],logical_values:['Blank']})
-      : new Promise(resolve=>{release=resolve;start();});
+    f.value.callWS=()=>new Promise(resolve=>{release=resolve;start();});
     prepareDashboardCard(f.value,VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
     const pending=dashboardCardStub(f.value);
     await started;
     retireDashboardCard();
     assert.deepEqual(await pending,{});
-    release({...reply,visible:true});
+    release({...reply,note:{...reply.note,visible:true}});
   }finally{retireDashboardCard();}
 });
 

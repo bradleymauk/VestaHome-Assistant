@@ -6,7 +6,7 @@ import {styles} from './styles.js';
 import {UI_LABELS} from './board-labels.js';
 import {friendlyDateTime} from './date-display.js';
 import {boardFeedback,historyCaptureWarning} from './board-feedback.js';
-import {boardDisplayName,boardRoom,reconcileEditorTarget,visibleConfiguredTargets} from './board-identity.js';
+import {adoptWorkspaceRoster,boardDisplayName,boardRoom,visibleConfiguredTargets} from './board-identity.js';
 import {scheduleAccentRefresh,cancelAccentRefresh} from './text-theme.js';
 import {NativeRoomRefresh} from './native-room-refresh.js';
 import {observeDashboardContext} from './dashboard-handoff.js';
@@ -87,8 +87,7 @@ export class VestaHomeView extends HTMLElement {
       const capabilities = recoveredCapabilities??await this.startupRecovery.readInitial(this._hass);
       if (!current()||this.capabilities!==previous) return;
       reading = false;
-      this.capabilities = capabilities;
-      if(this.picker||this.selectedBoard)reconcileEditorTarget(this,previous);
+      adoptWorkspaceRoster(this,capabilities);
       this.workspaceFailure=visibleConfiguredTargets(capabilities).length||capabilities.has_hidden_boards?null:(['setup_error','setup_retry','not_configured'].includes(capabilities.setup_status)?capabilities.setup_status:'setup_error');
       this.boardSettings=null;
       this.values = new Set(capabilities.logical_values);
@@ -126,7 +125,7 @@ export class VestaHomeView extends HTMLElement {
   }
   async adoptStartupBoard(capabilities,entry,valid){
     if(!valid())return;
-    Object.assign(this.capabilities,capabilities);
+    adoptWorkspaceRoster(this,capabilities,{retain:true});
     this.values=new Set(capabilities.logical_values);
     this.workspaceFailure=null;
     this.updatePicker?.();

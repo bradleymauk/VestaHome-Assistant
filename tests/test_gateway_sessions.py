@@ -162,6 +162,32 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         finally:
             client.close()
 
+    async def test_suspension_blocks_private_snapshot_and_rejects_pairing_receipt(self):
+        self.coordinator.suspend()
+        self.entered.clear()
+        with self.assertRaises(ApprovalError):
+            await self.host.snapshot(self.principal)
+        self.assertFalse(self.entered.is_set())
+        # The recovery lookup stays open for unpair receipts only.
+        with self.assertRaises(ApprovalError):
+            await self.client.dispatch(self.payload(self.query))
+
+    async def test_role_loss_retires_an_inflight_private_lookup(self):
+        self.entered.clear()
+        self.release.clear()
+        task = asyncio.create_task(self.client.dispatch(self.payload(self.query)))
+        await self.entered.wait()
+        self.user.is_admin = False
+        self.release.set()
+        with self.assertRaises((ApprovalError, GatewayAuthorizationError)):
+            await task
+        with self.assertRaises(ApprovalError):
+            self.host.expected()
+        self.entered.clear()
+        with self.assertRaises((ApprovalError, GatewayAuthorizationError)):
+            await self.client.dispatch(self.payload(self.query))
+        self.assertFalse(self.entered.is_set())
+
     async def test_snapshot_cancellation_retains_actual_io_and_never_activates_late(self):
         self.entered.clear()
         self.release.clear()

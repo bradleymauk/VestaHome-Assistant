@@ -245,6 +245,7 @@ test('Zero/one-occurrence actions and the Color Field source are refused before 
 
 function targetFixture(document){
   const library=recordNode('dialog');library.open=true;const label=recordNode('label'),target=recordNode('select');target.append(new Option('Alpha',id(1)),new Option('Beta',id(2)));target.value=id(1);label.append(target);library.append(label);const painted=[],calls=[],workspace={entryId:'native-a',capabilities:{boards:[{entry_id:'native-a',product:'Flagship',shared_board:id(1),name:'Alpha'},{entry_id:'native-b',product:'Flagship',shared_board:id(2),name:'Beta'}]},session:{entryId:'native-a',ready:true,state:{current:{board:'A'},stale:false}},picker:{value:'native-a'}};
+  workspace.update=()=>{};
   workspace.session.state.read_success=true;
   workspace.selectedBoard=new SelectedBoardSession(workspace);
   workspace.selectedBoard.bound=workspace.capabilities.boards[0];

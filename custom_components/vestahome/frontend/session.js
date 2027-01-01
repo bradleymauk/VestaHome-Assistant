@@ -128,6 +128,18 @@ export class SelectedBoardSession extends BoardObservation {
     Object.assign(this.bound,target);
     return true;
   }
+  // Explicit activation may allocate the first portable ID of this exact
+  // entry. Keep its editor, but a held review still owns the earlier binding.
+  adoptActivatedTarget(target){
+    const w=this.workspace,stream=this.stream;
+    if(!this.bound||this.bound.shared_board||!target.shared_board||target.publication_mode==='direct'
+      ||!stream?.ready||stream.entryId!==target.entry_id||!stream.authority?.(w._hass)||stream.connection?.connected===false
+      ||draftBinding(this.bound)!==draftBinding({...target,shared_board:null})
+      ||w.editorDrafts.current(this.bound)!==w.draft)return;
+    this.bound={...target};
+    w.editorDrafts.entries.get(target.entry_id).key=draftBinding(target);
+    stream.publication=this.publication=new BoardPublication(w,this.bound);
+  }
   async reconnectStream(){
     // Snapshot metadata is already handed to the invalidation watcher.
     if(!this.stream||!this.bound||this.busy)return;
@@ -167,7 +179,7 @@ export function captureEditorSession(workspace){
   const binding=stream?.generation;
   const authority=captureBrowserAuthority(workspace._hass);
   return {note,draft,target,entry:owner?.stream?.entryId,stream:owner?.stream,
-    get readiness(){return owner?.readiness??editorReadiness(null);},
+    get readiness(){return this.current()&&owner?.readiness||editorReadiness(null);},
     current:()=>owner===workspace.selectedBoard&&draft===workspace.draft&&generation===owner?.generation
       &&stream===owner?.stream&&binding===stream?.generation&&authority(workspace._hass)&&key===draftBinding(owner?.target)
       &&owner?.canBrowse!==false&&(!note||note.canBrowse)&&(workspace.entryId??null)===(target?.entry_id??null)};

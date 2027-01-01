@@ -11,6 +11,7 @@ from .connected_library_projection import (
 )
 from .domain.library import LibraryError
 from .library_database import LibraryStorageError
+from .library_pages import originals_visible
 from .library_records import category_metadata_fields, item_metadata_fields
 
 COMMANDS = frozenset({"create", "copy", "overwrite", "move", "move_original", "reorder_categories"})
@@ -900,6 +901,12 @@ def _edited_board(catalog, access, identity, revision):
     )
 
 
+def _include_originals(catalog, access, deleted):
+    return originals_visible(
+        catalog, deleted=deleted, show_deleted_originals=deleted_originals_visible(access)
+    )
+
+
 def _board_positions(catalog, access, identities, *, deleted=False):
     """Rank one visible lifecycle collection, filtering targets after ranking."""
     if (
@@ -919,10 +926,7 @@ def _board_positions(catalog, access, identities, *, deleted=False):
             int(deleted),
             *parameters,
             int(deleted),
-            int(
-                catalog.records.product_scope != "Note"
-                and (not deleted or deleted_originals_visible(access))
-            ),
+            int(_include_originals(catalog, access, deleted)),
             *identities,
         ),
     ).fetchall()
@@ -946,7 +950,7 @@ def _position(catalog, access, identity, original, deleted, *, rank=None):
         "AND (i.rank>? OR (i.rank=? AND i.id<?)))"
     )
     args = (product, int(deleted), *parameters, rank, rank, identity)
-    if product != "Note" and (not deleted or deleted_originals_visible(access)):
+    if _include_originals(catalog, access, deleted):
         sql += (
             " + (SELECT count(*) FROM catalog_overlays WHERE hidden=? AND purged=0 "
             "AND (rank>? OR (rank=? AND id<?)))"

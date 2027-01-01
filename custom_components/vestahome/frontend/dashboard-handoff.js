@@ -1,10 +1,7 @@
 import {dialogChrome} from './dialog-chrome.js';
-import {boardIdentity,readBoardCapabilities,selectedWorkspaceTarget,visibleConfiguredTargets} from './board-identity.js';
-import {VIRTUAL_NOTE_WORKSPACE_TARGET_ID,noteBoardIdentity,readVerifiedSnapshot} from './note-board-settings.js';
-
-export function dashboardTargets(capabilities,hass,snapshot){
-  return hass?.user?.is_admin===true?visibleConfiguredTargets(capabilities,snapshot?.visible?noteBoardIdentity(snapshot):null):[];
-}
+import {authorizedBoardTargets,boardIdentity,readBoardCapabilities,resolveRosterTarget,selectedWorkspaceTarget} from './board-identity.js';
+import {BoardSettingsClient} from './board-settings-client.js';
+import {VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from './note-board-settings.js';
 
 export const DASHBOARD_RESOURCE='/vestahome-static/index.js';
 export const DASHBOARD_ACTION_LABEL='Add to HA dashboard';
@@ -59,12 +56,13 @@ export async function dashboardCardStub(hass){
   if(!intent)adoptDashboardHint(hass);
   const current=intent;if(!current)return {};
   try{
-    const capabilities=await Promise.race([readBoardCapabilities(hass),current.retired]);
+    // A stub needs only the requested identity. The reviewed roster includes
+    // virtual visibility without a second request for an entire frame.
+    const snapshot=current.entryId===VIRTUAL_NOTE_WORKSPACE_TARGET_ID;
+    const roster=await Promise.race([snapshot?new BoardSettingsClient(()=>hass).readWorkspace():readBoardCapabilities(hass),current.retired]);
     if(current!==intent||!sameContext(current,hass))return {};
-    const snapshot=current.entryId===VIRTUAL_NOTE_WORKSPACE_TARGET_ID
-      ? await Promise.race([readVerifiedSnapshot(hass,new Set(capabilities.logical_values)),current.retired]):null;
-    const available=dashboardTargets(capabilities,hass,snapshot).some(board=>board.entry_id===current.entryId);
-    if(current!==intent||!sameContext(current,hass))return {};
+    const rows=authorizedBoardTargets(roster,hass,null,snapshot?{boardSettings:roster}:null);
+    const available=resolveRosterTarget(rows,current.entryId);
     if(!available){clearIntent();return {};}
     return {entry_id:current.entryId};
   }catch{if(intent===current)clearIntent();return {};}

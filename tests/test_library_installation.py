@@ -43,6 +43,13 @@ class InstallationSelectionTests(unittest.TestCase):
         self.path = Path(directory.name) / "vestahome" / "library.sqlite3"
         self.owner = InstallationRepository(self.path)
 
+    def test_shipped_library_records_do_not_define_alternative_command_owners(self):
+        from custom_components.vestahome.domain import catalog_library, library
+
+        self.assertFalse(hasattr(library, "MemoryLibrary"))
+        self.assertFalse(hasattr(catalog_library, "MemoryCatalogLibrary"))
+        self.assertFalse(hasattr(catalog_library, "CatalogGraphic"))
+
     def test_fresh_release_library_contains_only_color_field_and_reopens_user_boards(self):
         statements = []
         connect = self.owner.database._connect
@@ -196,6 +203,32 @@ class InstallationSelectionTests(unittest.TestCase):
         for product in ({}, {"product": "Note"}):
             with self.subTest(product=product):
                 self._assert_release_color_field_copy(request, **product)
+                self._assert_release_order(request, authority.capture(actor), **product)
+
+    def _assert_release_order(self, request, access, **product):
+        from custom_components.vestahome import connected_library_delta as delta
+
+        options = dict(product, presentation=True, users_only=False, limit=2)
+        first = request("items", **options)
+        last = request("items", cursor=first["next_cursor"], **options)
+        back = request("items", cursor=last["previous_cursor"], backwards=True, **options)
+        self.assertEqual(first["entries"], back["entries"])
+        visible = first["entries"] + last["entries"]
+        self.assertEqual(len(visible), 3)
+        self.assertEqual([row["id"] for row in visible if row["is_original"]], [COLOR_FIELD])
+        self.assertTrue(all("message" not in row for row in visible))
+        expected = {row["id"]: index for index, row in enumerate(visible)}
+
+        def verify(catalog):
+            self.assertEqual(delta._board_positions(catalog, access, tuple(expected)), expected)
+            for row in visible:
+                self.assertEqual(
+                    delta._position(catalog, access, row["id"], row["is_original"], False),
+                    expected[row["id"]],
+                )
+
+        with self.owner.repository.board_scope(product.get("product", "Flagship")):
+            self.owner.repository._transaction(verify, access=access)
 
     def _assert_release_color_field_copy(self, request, **product):
         before = request("get", identity=COLOR_FIELD, **product)
@@ -268,7 +301,7 @@ class InstallationSelectionTests(unittest.TestCase):
             )
         self.assertNotIn("deleted_originals", page)
         self.assertFalse(any("FROM catalog_deletions" in sql for sql in statements))
-        self.assertFalse(any("WITH candidates" in sql for sql in statements))
+        self.assertFalse(any("UNION ALL SELECT o.id,a.name" in sql for sql in statements))
         (record,) = page["entries"]
         self.assertEqual(record["id"], identity)
         if not product:

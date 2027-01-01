@@ -109,7 +109,7 @@ test('Queued delete settlement retains the untouched survivor pixels and paints 
   const before=f.stats().paints;
   await f.remove(true);await f.remove(true);assert.equal(f.stats().paints,before);
   await f.remove();assert.equal(f.stats().paints-before,3);assert.equal(f.value.selected.id,selected.id);
-  assert.equal(pixels(tile(f)).children[0],cell);assert.equal(f.root.activeElement,row);assert.equal(f.value.deferredBoardDelete,null);
+  assert.equal(pixels(tile(f)).children[0],cell);assert.equal(f.root.activeElement,row);assert.equal(f.value.deferredBoardWindow,null);
   assert.equal(f.reads.filter(x=>x==='policy').length,3);assert.equal(f.list.scrollLeft,85);assert.equal(f.list.scrollTop,23);
 }));
 
@@ -140,14 +140,14 @@ test('Replacing a focused author badge falls back to the list and foreground cle
 }));
 
 test('Dialog retirement and reset release all retained thumbnail records',()=>fixture(async f=>{
-  f.value.deferredBoardMove={scope:f.value.pageScope};f.value.deferredBoardDelete={scope:f.value.pageScope};
+  f.value.deferredBoardWindow={scope:f.value.pageScope};
   f.value.retireLibraryDialog(f.value.library);assert.equal(f.value.thumbnailVisuals,null);assert.equal(f.value.thumbnailPayloads,null);assert.equal(f.list.children.length,0);
-  assert.equal(f.value.deferredBoardMove,null);assert.equal(f.value.deferredBoardDelete,null);
+  assert.equal(f.value.deferredBoardWindow,null);
   f.value.pageScope={generation:'1',category_id:null,trashed:false,authority:{collection:'collection',policy_revision:'3'}};
   await f.draw();assert.equal(f.value.thumbnailVisuals.size,4);
-  f.value.deferredBoardMove={scope:f.value.pageScope};f.value.deferredBoardDelete={scope:f.value.pageScope};
+  f.value.deferredBoardWindow={scope:f.value.pageScope};
   f.value.clearDrag=f.value.closeLibraryContext=()=>{};f.value.reset();assert.equal(f.value.thumbnailVisuals,null);assert.equal(f.value.thumbnailPayloads,null);
-  assert.equal(f.value.deferredBoardMove,null);assert.equal(f.value.deferredBoardDelete,null);
+  assert.equal(f.value.deferredBoardWindow,null);
 }));
 
 test('Malformed prepared content and retired reads cannot publish or replace retained visual records',()=>fixture(async f=>{

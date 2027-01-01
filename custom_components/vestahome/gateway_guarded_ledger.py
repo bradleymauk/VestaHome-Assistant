@@ -19,9 +19,9 @@ _OWNER_LOCK = Lock()
 class GuardedLedgerHost:
     """One retained worker, independently prepared checkpoint and exact review.
 
-    All three paths and the executor are injected by trusted management. This
-    owner replaces, rather than runs beside, CheckpointHost/LedgerHost for those
-    paths. The coordinator's expectation callback must use this owner's expected.
+    Trusted management injects all three paths and the executor. This owner
+    alone advances the checkpoint and ledger. The coordinator's expectation
+    callback must use this owner's expected.
     Reads/recovery/commits never activate the coordinator or runtime grants.
     """
 

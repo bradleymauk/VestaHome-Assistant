@@ -91,6 +91,12 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(len(result), 2)
 
+    def test_retired_single_store_hosts_are_not_shipped(self):
+        from importlib.util import find_spec
+
+        for store in ("approval", "checkpoint", "ledger"):
+            self.assertIsNone(find_spec(f"custom_components.vestahome.gateway_{store}_host"))
+
     async def test_absent_or_disabled_configuration_opens_no_gateway_store(self):
         with patch("custom_components.vestahome.gateway_runtime._existing") as opening:
             for config in (None, {}, {"gateway": {"enabled": False}}):

@@ -3,7 +3,7 @@
 import json
 import unittest
 from contextlib import closing
-from dataclasses import replace
+from dataclasses import FrozenInstanceError, replace
 from datetime import UTC, datetime
 from unittest.mock import patch
 from uuid import UUID
@@ -211,13 +211,31 @@ class CatalogMutationTests(CatalogMutationFixture, unittest.TestCase):
         review = self.transact(
             path, lambda catalog: self.commands(catalog).review_original(CANDLE), write=False
         )
+        for changes in (
+            {"generation": True},
+            {"overlay_revision": True},
+            {"catalog_revision": True},
+            {"linked_revision": 1},
+            {"message": None},
+        ):
+            with self.subTest(changes=tuple(changes)), self.assertRaises(LibraryError):
+                replace(review, **changes)
+        with self.assertRaises(FrozenInstanceError):
+            review.message = board("Green")
+        self.assertNotIn("Blank", repr(review))
+        before = path.read_bytes()
+        with self.assertRaises(LibraryError):
+            self.act(
+                path,
+                lambda commands: commands.replace_original(
+                    replace(review, message=board("White")), board("Red")
+                ),
+            )
+        self.assertEqual(path.read_bytes(), before)
         self.save(path, "Blue")
         before = path.read_bytes()
         for action in (
             lambda commands: commands.replace_original(review, board("Red")),
-            lambda commands: commands.replace_original(
-                replace(review, generation=True), board("Red")
-            ),
             lambda commands: commands.create(" candle ", SAVED_CATEGORY_ID, board("Red")),
         ):
             with self.assertRaises(LibraryError):
@@ -328,3 +346,34 @@ class CatalogMutationTests(CatalogMutationFixture, unittest.TestCase):
             self.transact(path, fail)
         self.assertEqual(path.read_bytes(), before)
         self.inspect(path)
+
+    def test_original_noops_stale_revision_and_reserved_name_after_purge(self):
+        path = self.fresh()
+        for operation in ("restore_original", "hide_original", "purge_original"):
+            state = self.original(path, operation)
+            before = path.read_bytes()
+            self.original(path, operation)
+            if operation == "hide_original":
+                generation = self.inspect(path).generation
+                for revision, expected in (
+                    (True, generation),
+                    (state.revision, True),
+                    (state.revision - 1, generation),
+                ):
+                    with self.assertRaises(LibraryError):
+                        self.act(
+                            path,
+                            lambda commands, r=revision, g=expected: commands.purge_original(
+                                CANDLE, r, g
+                            ),
+                        )
+            if operation != "restore_original":
+                with self.assertRaisesRegex(LibraryError, "catalog_confirmation_required"):
+                    self.act(
+                        path,
+                        lambda commands: commands.create("Candle", SAVED_CATEGORY_ID, board("Red")),
+                    )
+            self.assertEqual(path.read_bytes(), before)
+        with self.assertRaisesRegex(LibraryError, "original_gone"):
+            self.original(path, "restore_original")
+        self.assertEqual(path.read_bytes(), before)

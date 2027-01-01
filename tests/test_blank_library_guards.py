@@ -6,14 +6,12 @@ from contextlib import closing
 from dataclasses import replace
 
 from custom_components.vestahome.connected_library_records import ConnectedRecords
-from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
-from custom_components.vestahome.domain.library import LibraryError, MemoryLibrary
+from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.library_names import (
     comparison_key,
     normalize_name,
     saved_board_name,
 )
-from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.domain.rotation_sources import BLANK_SOURCE_ID
 from tests import test_owned_merge as owned_merge_fixture
 from tests.test_connected_library import ConnectedLibraryFixture
@@ -28,32 +26,6 @@ class BlankNameTests(unittest.TestCase):
                     saved_board_name(name)
         self.assertEqual(saved_board_name("blank board"), "blank board")
         self.assertEqual(saved_board_name("b lank"), "b lank")
-
-    def test_memory_retained_conflict_can_be_read_and_renamed_away(self):
-        library = MemoryLibrary()
-        original = library.create("Before", SAVED_CATEGORY_ID, LogicalMessage.blank())
-        retained = replace(original, name="bLaNk")
-        library._items[retained.id] = retained
-        generation = library.generation
-        self.assertEqual(library.find_name(" blank "), (retained,))
-        with self.assertRaisesRegex(LibraryError, "^protected_name$"):
-            library.overwrite(retained.id, retained.revision, LogicalMessage.blank())
-        self.assertEqual(library.generation, generation)
-        self.assertEqual(library.get(retained.id), retained)
-        renamed = library.rename(retained.id, retained.revision, "Recovered explicitly")
-        self.assertEqual(renamed.name, "Recovered explicitly")
-
-    def test_memory_create_and_allocator_cannot_create_virtual_blank(self):
-        library = MemoryLibrary()
-        for name in ("blank", " BLANK "):
-            with self.assertRaisesRegex(LibraryError, "^protected_name$"):
-                library.create(name, SAVED_CATEGORY_ID, LogicalMessage.blank())
-        collision = MemoryLibrary(new_id=lambda: BLANK_SOURCE_ID)
-        with self.assertRaisesRegex(LibraryError, "^protected_name$"):
-            collision.create("Ordinary", SAVED_CATEGORY_ID, LogicalMessage.blank())
-        self.assertEqual(collision.items(), ())
-        self.assertEqual(collision.generation, 0)
-        self.assertEqual(library.add_category("blank").name, "blank")
 
 
 class BlankSqlTests(ConnectedLibraryFixture, unittest.TestCase):

@@ -11,7 +11,6 @@ from custom_components.vestahome.gateway_approvals import ApprovalError
 from custom_components.vestahome.gateway_identity import ExpectedCheckpoint
 from custom_components.vestahome.gateway_identity_owner import CoordinatorOwner
 from custom_components.vestahome.gateway_identity_store import IdentityStore
-from custom_components.vestahome.gateway_ledger_host import LedgerHost
 from custom_components.vestahome.gateway_ledger_store import LedgerStore
 from tests.test_animation_player import SocketFreeTestLoop
 from tests.test_gateway_identity import ORIGIN, empty
@@ -413,21 +412,6 @@ class OwnerTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ApprovalError):
             await task
         self.owner = self.make_owner()
-
-    async def test_trusted_predicate_can_fence_retained_ledger_read_without_grants(self):
-        record = await self.initialize()
-        await self.owner.activate()
-        ledger_store = LedgerStore(
-            self.directory / "ledger", ORIGIN, record.coordinator, record.history
-        )
-        host = LedgerHost(ledger_store, self.execute, self.owner_key, self.owner.is_current)
-        try:
-            await host.read()
-            self.owner.suspend()
-            with self.assertRaises(ApprovalError):
-                await host.read()
-        finally:
-            await host.async_stop()
 
     async def test_no_setup_or_production_checkpoint_source_composed(self):
         source = (Path(__file__).parents[1] / "custom_components/vestahome/__init__.py").read_text(

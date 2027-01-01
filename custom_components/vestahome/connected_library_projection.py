@@ -103,13 +103,10 @@ def _owned_content_visibility(access, *, ownership, deleted):
 def active_board_category_counts(catalog, access, *, include_originals=True):
     from .library_catalog_pages import active_category_counts
 
-    product_supports_originals = (
-        catalog.records.product_scope == "Flagship" or catalog.note_color_field
-    )
     return active_category_counts(
         catalog,
         item_visibility(access),
-        include_originals=include_originals and product_supports_originals,
+        include_originals=include_originals,
         product=catalog.records.product_scope,
     )
 

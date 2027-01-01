@@ -999,8 +999,10 @@ export class RotationEditor{
       const catalog=await this.request('targets_activate');validate(selected);
       if(catalog?.format!==1||!collection||catalog.collection!==collection||!Array.isArray(catalog.targets)||catalog.targets.length>256)
         throw libraryError('invalid_library_response');
-      await this.targetPreview.refreshTargets(()=>validate(selected));validate(selected);
+      await this.targetPreview.refreshTargets(()=>validate(selected),entry);
       const row=workspaceTarget(this.owner.workspace,entry,product);
+      // The picker may already have adopted this entry's first portable key.
+      validate(this.target.value===selected?selected:row?.shared_board);
       if(!row?.shared_board||row.publication_mode==='direct'||binding&&binding!==row.shared_board||
         Boolean(row.virtual)!==Boolean(board.virtual))throw libraryError('library_session_changed');
       target=row.shared_board;

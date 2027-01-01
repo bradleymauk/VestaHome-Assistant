@@ -853,28 +853,16 @@ export class LibraryPanel {
     return true;
   }
   getCarouselMutations(){
-    return this.carouselMutations??=new CarouselMutations(()=>this.buttons(),async()=>{await this.finishDeferredBoardMove();await this.finishDeferredBoardDelete();await this.rotation?.browser?.finishDeferredBackfill?.();});
+    return this.carouselMutations??=new CarouselMutations(()=>this.buttons(),async()=>{await this.finishDeferredBoardWindow();await this.rotation?.browser?.finishDeferredBackfill?.();});
   }
-  async finishDeferredBoardMove(){
-    const deferred=this.deferredBoardMove;this.deferredBoardMove=null;
-    if(!deferred||this.pageScope!==deferred.scope||this.librarySession!==deferred.session||!this.library.open
-      ||!this.workspace.isConnected||this.view!=='boards'||this.rotation?.active||this.client.unresolved)return;
-    const error=q(this.library,'[data-error]'),message=error.textContent;
-    const refreshed=await this.run(this.library,async valid=>{
-      if(await this.finishBoardMoveProjection(deferred.projection,valid))return;
-      await this.categories(this.library,null,valid);await this.items(null,valid,deferred.projection.offset,{reason:'mutation-fallback'});
-    },{readOnly:true});
-    if(refreshed&&message&&this.library.open&&this.librarySession===deferred.session){error.textContent=message;this.buttons();}
-  }
-  async finishDeferredBoardDelete(){
-    const deferred=this.deferredBoardDelete;this.deferredBoardDelete=null;
-    if(!deferred||this.pageScope!==deferred.scope||this.librarySession!==deferred.session||!this.library.open
-      ||!this.workspace.isConnected||this.view!=='boards'||this.rotation?.active||this.client.unresolved)return;
+  async finishDeferredBoardWindow(){
+    const deferred=this.deferredBoardWindow;this.deferredBoardWindow=null;
+    if(!deferred||!deferred.projection.current()||this.client.unresolved)return;
     // A queued gesture can become stale before dispatch. Refill the verified
     // survivors through the normal refresh path without clearing its error.
     const error=q(this.library,'[data-error]'),message=error.textContent;
     const refreshed=await this.run(this.library,async valid=>{
-      if(await this.finishBoardLifecycleProjection(deferred.projection,valid))return;
+      if(await this.finishBoardWindow(deferred.projection,valid)||!deferred.projection.current())return;
       await this.categories(this.library,null,valid);
       await this.items(null,valid,deferred.projection.offset,{reason:'mutation-fallback'});
     },{readOnly:true});
@@ -1041,7 +1029,7 @@ export class LibraryPanel {
   reset(){
     this.stopBoardCountWatch();
     this.libraryLayout?.retire();
-    this.deferredBoardMove=this.deferredBoardDelete=null;
+    this.deferredBoardWindow=null;
     this.clearInlineLibraryPreview();
     this.boardListRows=this.boardListContext=null;
     this.thumbnailVisuals=this.thumbnailPayloads=null;
@@ -1110,7 +1098,7 @@ export class LibraryPanel {
       this.boardPresentation?.retirePage();
       this.retireSavedMoveBrowsing();
       this.deletedBoardFlight=null;
-      this.deferredBoardMove=this.deferredBoardDelete=null;
+      this.deferredBoardWindow=null;
       this.libraryLayout?.retire();
       this.categorySelection=this.itemSelection=this.listTypeAhead=null;
       this.closeLibraryContext(false);this.closeInlineCategory(false);this.closeInlineSaved(false);this.cancelLibraryHover();
@@ -1817,7 +1805,7 @@ export class LibraryPanel {
       try{console.debug('VestaHome Library invalidation','phase',phase,'reason',reason);}catch{/* Diagnostics cannot prevent fail-closed retirement. */}
     }
     this.boardListRows=this.boardListContext=null;
-    this.thumbnailVisuals=this.thumbnailPayloads=this.deferredBoardDelete=this.deferredBoardMove=null;
+    this.thumbnailVisuals=this.thumbnailPayloads=this.deferredBoardWindow=null;
     this.retireSavedMoveBrowsing();
     this.deletedBoardFlight=null;
     this.carouselMutations?.clear();
@@ -2326,7 +2314,7 @@ export class LibraryPanel {
     this.bulkDiagnostic?.refresh(reason);
     const finishLoad=beginLibraryTiming(this.view==='saved'?'saved-load':this.view==='deleted'?'deleted-load':'boards-load');
     const finishReady=beginLibraryReadyTiming();
-    this.deferredBoardDelete=this.deferredBoardMove=null;
+    this.deferredBoardWindow=null;
     authority??=this.pageScope?.authority??null;
     const view=this.view;
     this.itemReadTicket=ticket;
@@ -3083,105 +3071,17 @@ export class LibraryPanel {
       :row===to?{...row,active_count:String(BigInt(row.active_count)+1n)}:row);
     const saved=entries.find(row=>row.id===this.savedId);
     const counts=saved?{...categories.counts,saved_active:saved.active_count}:categories.counts;
-    const list=q(this.library,'[data-items]'),scrollLeft=list.scrollLeft;
-    const pageScope={...scope,generation:result.generation};
-    let pageEntries,galleryOffset,thumbnails,page;
-    // An isolated move preserves ranks. The requested anchor is outside the
-    // displayed page, so only its generation advances.
     const cursor=anchor?{...anchor,generation:delta.generation}:null;
-    const prior=this.deferredBoardMove,waiting=this.carouselMutations?.pending[0];
-    // Coalesce only ordinary moves out of one filtered page. All-category ranks
-    // and bundled overlays retain the existing isolated verified settlement.
-    if(queued&&!(moveBenchmarkEnabled(this)&&this.moveBenchmark?.isolated)&&!all&&!board.is_original&&(prior?.scope===scope||waiting?.type==='board'&&waiting.action==='move'&&waiting.ordinary&&waiting.current())){
-      const removed=new Set(prior?.scope===scope?prior.projection.removed:[]);removed.add(board.id);
-      const rows=originalPage.filter(row=>row!==board),categoryPage={...categories,entries,counts,generation:result.generation};
-      const projection={nextScope:pageScope,rows,removed,categoryPage,cursor,backwards,paginated,offset,remaining:total-1n,current};
-      if(!(waiting?.type==='board'&&waiting.action==='move'&&waiting.ordinary&&waiting.current()))return this.finishBoardMoveProjection(projection,valid);
-      const policy=await this.client.ownedPolicy();valid();
-      if(!current()||!this.boardLifecyclePolicyMatches(policy,pageScope))return false;
-      this.pageEntries=rows;this.pageScope=pageScope;this.categoryPage=categoryPage;this.itemPageAnchor=cursor;
-      if(this.itemNext?.generation===scope.generation)this.itemNext={...this.itemNext,generation:result.generation};
-      if(this.selected&&removed.has(this.selected.id))this.clearSelection();
-      const focused=this.workspace.shadowRoot?.activeElement;let removedFocus=false;
-      for(const button of list.querySelectorAll('[data-item]'))if(removed.has(button.dataset.item)){removedFocus||=Boolean(focused&&button.contains(focused));this.thumbnailVisuals?.delete(button.dataset.item);button.remove();}
-      if(removedFocus){list.focus?.({preventScroll:true});this.focusAfterElement=list;}
-      list.scrollLeft=scrollLeft;
-      const visible=list.querySelectorAll('[data-item]').length;
-      q(this.library,'[data-carousel-position]').textContent=visible?`${offset+1}–${offset+visible} of ${rows.length}`:'No thumbnails';
-      this.drawCategoryRail(true);this.railFocus=scope.category_id;
-      this.deferredBoardMove={scope:pageScope,session:this.librarySession,projection:{...projection,current:()=>this.view==='boards'&&!this.rotation?.active
-        &&this.pageScope===pageScope&&this.categoryPage===categoryPage&&this.pageEntries===rows&&this.itemPageAnchor===cursor
-        &&this.itemBackwards===backwards&&this.galleryOffset===offset&&q(this.library,'[data-category]').value===scope.category_id}};
-      return true;
-    }
-    const policy=await this.client.ownedPolicy();valid();
-    if(!current()||!this.boardLifecyclePolicyMatches(policy,pageScope))return false;
-    try{
-      if(paginated){
-        page=await this.client.page('page_items',{...this.boardSourceOptions(),limit:32,cursor,category_id:scope.category_id,trashed:false,
-          ...(backwards?{backwards:true}:{})});
-        valid();
-        const remaining=all?total:total-1n;
-        if(!current()||page.generation!==delta.generation||(!page.entries.length&&remaining>0n)
-          ||page.entries.length>32||BigInt(page.entries.length)>remaining
-          ||new Set(page.entries.map(row=>row.id)).size!==page.entries.length
-          ||page.entries.some(row=>row.id===anchor?.identity||(!all&&row.category_id!==scope.category_id)
-            ||row.id===board.id&&(row.category_id!==target.id||row.revision!==reference.revision))
-          ||[page.previous_cursor,page.next_cursor].some(boundary=>boundary&&boundary.collection_id!==delta.collection))return false;
-        pageEntries=page.entries;
-      }else{
-        pageEntries=this.pageEntries.filter(row=>row!==board);
-        if(all)pageEntries.splice(projected.position,0,{...board,category_id:projected.category_id,revision:projected.revision});
-      }
-      galleryOffset=Math.min(offset,Math.max(0,Math.floor((pageEntries.length-1)/LIBRARY_THUMBNAILS)*LIBRARY_THUMBNAILS));
-      thumbnails=await libraryThumbnails(this.client,pageEntries.slice(galleryOffset,galleryOffset+LIBRARY_THUMBNAILS),pageScope,valid);
-    }
-    catch{valid();return false;}
-    if(!current())return false;
-    if(page){
-      this.itemPageAnchor=cursor;
-      this.itemPrevious=page.previous_cursor??null;
-      this.itemCursor=page.previous_cursor===undefined?cursor:page.previous_cursor;
-      this.itemNext=page.next_cursor;
-    }
-    this.pageEntries=pageEntries;
-    this.galleryOffset=galleryOffset;
-    this.pageScope=pageScope;
-    this.categoryPage={...categories,entries,counts,generation:result.generation};
-    await this.drawItems(valid,{scrollLeft,preserveSelection:true},thumbnails);
-    this.drawCategoryRail(true);
-    q(this.library,'[data-empty]').textContent=this.pageEntries.length?'':this.boardEmptyText('boards');
-    this.focusAfter=this.library;
-    return true;
-  }
-  async finishBoardMoveProjection(projection,valid){
-    const {nextScope,categoryPage,cursor,backwards,paginated,offset,remaining,removed,current}=projection;
-    const list=q(this.library,'[data-items]'),scrollLeft=list.scrollLeft,scrollTop=list.scrollTop;
-    let page,rows=projection.rows,thumbnails;
-    try{
-      if(paginated){
-        page=await this.client.page('page_items',{...this.boardSourceOptions(),limit:32,cursor,category_id:nextScope.category_id,trashed:false,...(backwards?{backwards:true}:{})});valid();
-        if(!current()||page.generation!==nextScope.generation||!page.entries.length&&remaining>0n
-          ||page.entries.length>32||BigInt(page.entries.length)>remaining||new Set(page.entries.map(row=>row.id)).size!==page.entries.length
-          ||page.entries.some(row=>removed.has(row.id)||row.id===cursor?.identity||row.category_id!==nextScope.category_id)
-          ||[page.previous_cursor,page.next_cursor].some(boundary=>boundary&&boundary.collection_id!==nextScope.authority.collection))return false;
-        rows=page.entries;
-      }
-      const nextOffset=Math.min(offset,Math.max(0,Math.floor((rows.length-1)/LIBRARY_THUMBNAILS)*LIBRARY_THUMBNAILS));
-      const shown=rows.slice(nextOffset,nextOffset+LIBRARY_THUMBNAILS),cached=this.thumbnailPayloads;
-      const reusable=row=>cached?.get(row.id)?.revision===row.revision&&cached.get(row.id).category_id===row.category_id
-        &&Boolean(cached.get(row.id).is_original)===Boolean(row.is_original);
-      const missing=await libraryThumbnails(this.client,shown.filter(row=>!reusable(row)),nextScope,valid);valid();
-      const loaded=new Map(missing.map(row=>[row.id,row]));thumbnails=shown.map(row=>reusable(row)?cached.get(row.id):loaded.get(row.id));
-      const policy=await this.client.ownedPolicy();valid();
-      if(!current()||!this.boardLifecyclePolicyMatches(policy,nextScope))return false;
-      this.pageEntries=rows;this.pageScope=nextScope;this.categoryPage=categoryPage;this.galleryOffset=nextOffset;
-      if(page){this.itemPageAnchor=cursor;this.itemPrevious=page.previous_cursor??null;this.itemCursor=page.previous_cursor===undefined?cursor:page.previous_cursor;this.itemNext=page.next_cursor;}
-    }catch{valid();return false;}
-    this.deferredBoardMove=null;
-    await this.drawItems(valid,{scrollLeft,preserveSelection:true},thumbnails);list.scrollTop=scrollTop;this.drawCategoryRail(true);
-    q(this.library,'[data-empty]').textContent=rows.length?'':this.boardEmptyText('boards');this.railFocus=nextScope.category_id;
-    return true;
+    const rows=originalPage.filter(row=>row!==board);
+    if(all&&!paginated)rows.splice(projected.position,0,{...board,category_id:projected.category_id,revision:projected.revision});
+    // Only ordinary moves out of a filtered page can share a deferred refill.
+    // All-category ranks and original overlays require their own validated page.
+    const defer=queued&&!all&&!board.is_original&&!(moveBenchmarkEnabled(this)&&this.moveBenchmark?.isolated);
+    return this.adoptBoardWindow({
+      scope,nextScope:{...scope,generation:result.generation},categoryPage:{...categories,entries,counts,generation:result.generation},
+      cursor,backwards,paginated,offset,rows,current,removed:new Set(all?[]:[board.id]),
+      moved:all?projected:null,remaining:all?total:total-1n,
+    },valid,defer?'move':null);
   }
   projectCatalogRemoval(command,entries,result,partial){
     const scope=this.pageScope;
@@ -3207,7 +3107,9 @@ export class LibraryPanel {
     if(command==='purge_selected'&&(pending?.descriptor?.command!==command||pending.policy?.collection!==scope.authority.collection
       ||pending.policy.policy_revision!==scope.authority.policy_revision))return false;
     const anchor=this.itemPageAnchor,backwards=this.itemBackwards,leading=this.itemPrevious,next=this.itemNext,position=this.itemCursor;
+    const offset=this.galleryOffset||0;
     const current=recordReadCurrent(this,this.library,()=>this.view===view&&this.pageScope===scope&&this.categoryPage===categories&&this.pageEntries===page
+      &&(!deleting||!this.rotation?.active&&(this.galleryOffset||0)===offset)
       &&anchor===this.itemPageAnchor&&backwards===this.itemBackwards&&leading===this.itemPrevious&&next===this.itemNext
       &&position===this.itemCursor&&(!pending||pending===this.client.pending));
     const cursor=anchor?{...anchor,generation:delta.generation}:null,paginated=Boolean(position||leading||next);
@@ -3215,18 +3117,20 @@ export class LibraryPanel {
     if(!change)return false;
     const {categories:categoryPage,removed}=change;
     if(!categoryPage||view==='deleted'&&scope.category_id===this.savedId&&categoryPage.counts.saved_deleted==='0')return false;
-    const prior=this.deferredBoardDelete;
-    if(prior?.scope===scope)for(const id of prior.projection.removed)removed.add(id);
     if(paginated&&(leading&&!anchor&&!backwards||anchor&&(anchor.collection_id!==delta.collection||anchor.generation!==scope.generation
       ||!sameBoardCursor(anchor,boardCursorScope(this.client,scope))||removed.has(anchor.identity))))return false;
     const nextScope={...scope,generation:delta.generation},rows=change.rows;
-    const offset=this.galleryOffset||0;
     const projection={scope,nextScope,categoryPage,rows,removed,cursor,backwards,paginated,deleting,offset,current,pending};
-    const waiting=this.carouselMutations?.pending[0];
-    if(queued&&deleting&&waiting?.type==='board'&&waiting.action==='delete'&&waiting.ordinary&&waiting.current()){
+    return this.adoptBoardWindow(projection,valid,queued&&deleting?'delete':null);
+  }
+  async adoptBoardWindow(projection,valid,action){
+    const {scope,nextScope,removed,categoryPage,rows,cursor,backwards,offset,current}=projection;
+    const prior=this.deferredBoardWindow,waiting=this.carouselMutations?.pending[0];
+    if(prior?.scope===scope)for(const id of prior.projection.removed)removed.add(id);
+    if(action&&waiting?.type==='board'&&waiting.action===action&&waiting.ordinary&&waiting.current()){
       const policy=await this.client.ownedPolicy();valid();
       if(!current()||!this.boardLifecyclePolicyMatches(policy,nextScope))return false;
-      this.commitBoardLifecycleProjection(projection,offset);
+      this.commitBoardWindow(projection,offset);
       if(this.selected&&removed.has(this.selected.id))this.clearSelection();
       const list=q(this.library,'[data-items]'),scrollLeft=list.scrollLeft,focused=this.workspace.shadowRoot?.activeElement;
       let removedFocus=false;
@@ -3236,26 +3140,29 @@ export class LibraryPanel {
       const visible=list.querySelectorAll('[data-item]').length;
       q(this.library,'[data-carousel-position]').textContent=visible?`${offset+1}–${offset+visible} of ${rows.length}`:'No thumbnails';
       this.drawCategoryRail(true);
-      this.deferredBoardDelete={scope:nextScope,session:this.librarySession,projection:{
-        ...projection,scope:nextScope,current:()=>this.view==='boards'&&this.pageScope===nextScope
-          &&this.categoryPage===categoryPage&&this.pageEntries===rows&&this.itemPageAnchor===cursor,
-      }};
       this.itemPageAnchor=cursor;
+      const category=q(this.library,'[data-category]').value;
+      this.deferredBoardWindow={scope:nextScope,session:this.librarySession,projection:{
+        ...projection,scope:nextScope,current:recordReadCurrent(this,this.library,()=>this.view==='boards'&&!this.rotation?.active
+          &&this.pageScope===nextScope&&this.categoryPage===categoryPage&&this.pageEntries===rows&&this.itemPageAnchor===cursor
+          &&this.itemBackwards===backwards&&this.galleryOffset===offset&&q(this.library,'[data-category]').value===category),
+      }};
       return true;
     }
-    return this.finishBoardLifecycleProjection(projection,valid);
+    return this.finishBoardWindow(projection,valid);
   }
   boardLifecyclePolicyMatches(policy,scope){
     return policy.collection===scope.authority.collection&&policy.policy_revision===scope.authority.policy_revision
       &&policy.generation===scope.generation;
   }
-  commitBoardLifecycleProjection({scope,nextScope,categoryPage,rows},offset){
+  commitBoardWindow({scope,nextScope,categoryPage,rows},offset){
     this.pageEntries=rows;this.pageScope=nextScope;this.galleryOffset=offset;this.categoryPage=categoryPage;
     this.railFocus=scope.category_id??'';
     if(this.itemNext?.generation===scope.generation)this.itemNext={...this.itemNext,generation:nextScope.generation};
   }
-  async finishBoardLifecycleProjection(projection,valid){
-    const {scope,nextScope,removed,cursor,backwards,paginated,deleting,current}=projection;
+  async finishBoardWindow(projection,valid){
+    const {scope,nextScope,removed,cursor,backwards,paginated,deleting,current,remaining,moved}=projection;
+    const carousel=deleting||remaining!==undefined;
     const {generation,authority:{collection},users_only:saved}=nextScope;
     const list=q(this.library,'[data-items]'),scrollLeft=list.scrollLeft,scrollTop=list.scrollTop;
     let replacement=null,rows=projection.rows;
@@ -3278,18 +3185,21 @@ export class LibraryPanel {
         :await this.client.page('page_items',{...this.boardSourceOptions(saved),limit:32,cursor,category_id:scope.category_id,
         trashed:saved?false:scope.trashed,...(scope.recent?{recent:true,include_details:true}:{}),...(backwards?{backwards:true}:{})});valid();}
       catch{valid();return false;}
-      if(!current()||replacement.generation!==generation||!replacement.entries.length||replacement.entries.length>32
+      if(!current()||replacement.generation!==generation||!replacement.entries.length&&remaining!==0n||replacement.entries.length>32
+        ||remaining!==undefined&&BigInt(replacement.entries.length)>remaining
         ||new Set(replacement.entries.map(row=>row.id)).size!==replacement.entries.length
         ||replacement.entries.some(row=>removed.has(row.id)||row.id===cursor?.identity||scope.category_id&&row.category_id!==scope.category_id
+          ||row.id===moved?.id&&(row.category_id!==moved.category_id||row.revision!==moved.revision)
           ||saved&&(row.is_original!==false||row.trashed===true||row.deleted_utc!=null))
         ||[replacement.previous_cursor,replacement.next_cursor].some(boundary=>boundary&&boundary.collection_id!==collection))return false;
       rows=replacement.entries;
     }
     const offset=Math.min(projection.offset,Math.max(0,Math.floor((rows.length-1)/LIBRARY_THUMBNAILS)*LIBRARY_THUMBNAILS));
     let thumbnails;
-    if(deleting){
+    if(carousel){
       const shown=rows.slice(offset,offset+LIBRARY_THUMBNAILS),cached=this.thumbnailPayloads;
-      const reusable=row=>cached?.get(row.id)?.revision===row.revision&&cached.get(row.id).category_id===row.category_id;
+      const reusable=row=>cached?.get(row.id)?.revision===row.revision&&cached.get(row.id).category_id===row.category_id
+        &&Boolean(cached.get(row.id).is_original)===Boolean(row.is_original);
       try{const missing=await libraryThumbnails(this.client,shown.filter(row=>!reusable(row)),nextScope,valid);
         const loaded=new Map(missing.map(row=>[row.id,row]));thumbnails=shown.map(row=>reusable(row)?cached.get(row.id):loaded.get(row.id));}
       catch{valid();return false;}
@@ -3297,13 +3207,13 @@ export class LibraryPanel {
     const policy=await this.client.ownedPolicy(false,null,'settlement-policy');valid();
     if(!current()||!this.boardLifecyclePolicyMatches(policy,nextScope))return false;
     if(replacement){this.itemPageAnchor=cursor;this.itemPrevious=replacement.previous_cursor??null;this.itemCursor=replacement.previous_cursor===undefined?cursor:replacement.previous_cursor;this.itemNext=replacement.next_cursor;}
-    this.commitBoardLifecycleProjection({...projection,rows},offset);this.deferredBoardDelete=null;
+    this.commitBoardWindow({...projection,rows},offset);this.deferredBoardWindow=null;
     if(saved&&!replacement){
       const focused=this.workspace.shadowRoot?.activeElement;let removedFocus=false;
       for(const node of list.querySelectorAll('[data-saved-row]'))if(removed.has(node.dataset.savedRow)){removedFocus||=Boolean(focused&&node.contains(focused));this.boardListRows?.delete(node.dataset.savedRow);node.remove();}
       this.retainBoardListSelection(this.pageEntries);if(!this.selected)this.clearInlineLibraryPreview();
       if(removedFocus){list.focus?.({preventScroll:true});this.focusAfterElement=list;}
-    }else await this.drawItems(valid,{scrollLeft,preserveSelection:deleting},thumbnails);
+    }else await this.drawItems(valid,{scrollLeft,preserveSelection:carousel},thumbnails);
     list.scrollTop=scrollTop;this.drawCategoryRail(true);
     q(this.library,'[data-empty]').textContent=rows.length?'':this.boardEmptyText(this.view);
     return true;
@@ -3341,7 +3251,7 @@ export class LibraryPanel {
       valid();
       const gallery=q(this.library,'[data-items]');
       // A delta can retain another focused card or defer refill until the last queued delete.
-      if(projected&&(this.deferredBoardDelete||this.focusAfterElement&&this.focusAfterElement!==gallery))return;
+      if(projected&&(this.deferredBoardWindow||this.focusAfterElement&&this.focusAfterElement!==gallery))return;
       const remaining=[...this.library.querySelectorAll('[data-item]')];
       gallery.tabIndex=-1;this.focusAfterElement=remaining[Math.min(index,remaining.length-1)]||gallery;
     }

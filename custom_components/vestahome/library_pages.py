@@ -43,7 +43,8 @@ class LibrarySummary:
     captured_utc: str | None = None
     category_name: str | None = None
     deleted_utc: str | None = None
-    rank: int | None = None
+    catalog_rank: int | None = None
+    is_original: bool = False
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -134,8 +135,15 @@ def board_visibility(visibility=None, *, product=None):
     return condition, parameters
 
 
+def originals_visible(catalog, *, deleted=False, show_deleted_originals=False):
+    """Match the eligible original candidates in pages, counts and position reads."""
+    if catalog.records.product_scope == "Note" and not catalog.note_color_field:
+        return False
+    return not deleted or (show_deleted_originals and catalog.has_mutable_originals)
+
+
 def page(
-    records,
+    catalog,
     *,
     users_only,
     categories=False,
@@ -148,7 +156,12 @@ def page(
     backwards=False,
     recent=False,
     visibility=None,
+    show_deleted_originals=False,
 ):
+    catalog.guard()
+    records = catalog.records
+    if type(users_only) is not bool:
+        raise LibraryError("invalid_page")
     if type(recent) is not bool or (recent and categories):
         raise LibraryError("invalid_page")
     if type(backwards) is not bool or (backwards and categories):
@@ -190,6 +203,22 @@ def page(
         sql += " ORDER BY position,id LIMIT ?"
         parameters.append(limit + 1)
     else:
+        # Keep Saved reads on the indexed items source. Only mixed pages add
+        # original candidates, with the same bounded projection and seek order.
+        parameters = [int(trashed), *visibility_parameters]
+        source, original_column = f"items WHERE trashed=? AND ({condition})", "0"
+        if not users_only and originals_visible(
+            catalog, deleted=trashed, show_deleted_originals=show_deleted_originals
+        ):
+            source = (
+                "(SELECT id,name,revision,category_id,rank,name_key,0 AS original,"
+                f"deleted_category_name,captured_utc,deleted_utc FROM {source}"
+                " UNION ALL SELECT o.id,a.name,o.revision,o.category_id,o.rank,a.name_key,1,NULL,NULL,"
+                "(SELECT deleted_utc FROM catalog_deletions WHERE id=o.id) FROM catalog_overlays o "
+                "JOIN catalog_assets a ON a.id=o.id WHERE o.hidden=? AND o.purged=0) AS items WHERE 1=1"
+            )
+            original_column = "original"
+            parameters.append(int(trashed))
         category_name = (
             "COALESCE(deleted_category_name,(SELECT name FROM categories WHERE id=items.category_id))"
             if trashed
@@ -206,8 +235,12 @@ def page(
         )
         order = time_key("deleted_utc" if trashed else "captured_utc") if recent else "rank"
         rank_column = ", rank" if recent else ""
-        sql = f"SELECT {METADATA_COLUMNS}CASE WHEN length(category_id)=36 THEN category_id END,{order} AS sort_key,{NAME_KEY_COLUMN}{details}{rank_column} FROM items WHERE trashed=? AND ({condition})"
-        parameters = [int(trashed), *visibility_parameters]
+        sql = (
+            f"SELECT {METADATA_COLUMNS}"
+            "CASE WHEN length(category_id)=36 THEN category_id END,"
+            f"{order} AS sort_key,{NAME_KEY_COLUMN},{original_column}{details}{rank_column} "
+            f"FROM {source}"
+        )
         if category_id is not None:
             sql += " AND category_id=?"
             parameters.append(category_id)
@@ -229,21 +262,28 @@ def page(
     try:
         for row in selected:
             identity, name, revision, category, position, key = row[:6]
+            original = not categories and row[6] == 1
             if not categories and category is None:
                 raise ValueError()
             if normalize_name(name) != name or key != comparison_key(name).encode("utf-8"):
                 raise ValueError()
-            if type(revision) is not int or revision < 1 or position < (0 if categories else 1):
+            if (
+                type(revision) is not int
+                or revision < 1
+                or type(position) is not int
+                or not (0 if categories else 1) <= position <= 2**63 - 1
+            ):
                 raise ValueError()
             rank = row[-1] if recent else None
             if recent and (type(rank) is not int or not 1 <= rank <= 2**63 - 1):
                 raise ValueError()
             if include_details:
-                _timestamp(row[6])
-                if trashed:
-                    _timestamp(row[9])
-                if normalize_name(row[7]) != row[7] or (
-                    not trashed and comparison_key(row[7]).encode("utf-8") != row[8]
+                if not original:
+                    _timestamp(row[7])
+                if trashed and (not original or row[10] is not None):
+                    _timestamp(row[10])
+                if normalize_name(row[8]) != row[8] or (
+                    not trashed and comparison_key(row[8]).encode("utf-8") != row[9]
                 ):
                     raise ValueError()
             entries.append(
@@ -254,10 +294,11 @@ def page(
                     _identity(category) if category is not None else None,
                     row[6] if include_counts else None,
                     row[7] if include_counts else None,
-                    row[6] if include_details else None,
                     row[7] if include_details else None,
-                    row[9] if include_details else None,
-                    rank,
+                    row[8] if include_details else None,
+                    row[10] if include_details else None,
+                    rank if not users_only else None,
+                    original,
                 )
             )
     except ValueError, TypeError:

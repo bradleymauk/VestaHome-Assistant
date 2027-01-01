@@ -273,6 +273,31 @@ class ConnectedLibraryProjectionTests(ConnectedLibraryFixture, unittest.TestCase
         self.assertEqual([row["id"] for row in proved], [row["id"] for row in ranked["entries"]])
         self.assertTrue(all("message" not in row for row in proved))
 
+    def test_deleted_mixed_and_user_only_pages_reject_corrupt_user_captures(self):
+        from custom_components.vestahome.library_database import LibraryStorageError
+
+        item = self.create()
+        self.execute("alice", "delete", self.item_arguments(item))
+        access = self.authority.capture(self.actors["controller"])
+
+        def corrupt(catalog):
+            catalog.connection.execute(
+                "UPDATE main.items SET captured_utc=? WHERE id=?", ("x" * 41, item["id"])
+            )
+            catalog.records.changed = True
+
+        self.repository._transaction(corrupt, access=access, write=True, before_commit=lambda: None)
+        for users_only in (False, True):
+            with self.subTest(users_only=users_only), self.assertRaises(LibraryStorageError):
+                self.request(
+                    "admin",
+                    "items",
+                    trashed=True,
+                    users_only=users_only,
+                    include_details=True,
+                    presentation=True,
+                )
+
     def test_category_page_reads_bundled_counts_once(self):
         calls = []
         categories = library_catalog_pages.categories

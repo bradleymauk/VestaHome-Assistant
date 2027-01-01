@@ -15,6 +15,7 @@ from custom_components.vestahome.connected_library_repository import ConnectedLi
 from custom_components.vestahome.connected_library_wire import dispatch
 from custom_components.vestahome.diagnostic_storage import snapshot
 from custom_components.vestahome.domain import rotation_json
+from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.message import LogicalMessage, NoteMessage
 from custom_components.vestahome.domain.rotation_sources import BLANK_SOURCE_ID
@@ -806,9 +807,6 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
             self.query("alice", "rotation_items", **denied)
 
     def test_exact_occurrence_presentation_authorizes_private_source_before_loading_its_frame(self):
-        from custom_components.vestahome import rotation_records
-        from custom_components.vestahome.connected_library_records import ConnectedRecords
-        from custom_components.vestahome.domain.library import SAVED_CATEGORY_ID
         from custom_components.vestahome.domain.saved_rotation import SavedRotation
 
         access = self.authority.capture(self.actors["alice"])
@@ -953,8 +951,6 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
 
     def test_rotation_source_admission_binds_product_and_visibility_in_shared_category(self):
         from custom_components.vestahome.connected_library_commands import ConnectedCommands
-        from custom_components.vestahome.connected_library_records import ConnectedRecords
-        from custom_components.vestahome.domain.library import SAVED_CATEGORY_ID
         from custom_components.vestahome.rotation_commands import RotationCommands
 
         for product, frame in (("Flagship", LogicalMessage.blank()), ("Note", NoteMessage.blank())):

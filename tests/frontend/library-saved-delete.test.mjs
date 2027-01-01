@@ -275,20 +275,7 @@ test('Three queued verified deletes remove cards immediately and refill the page
   assert.equal(value.pageScope.category_id,'saved');
   assert.equal(value.categoryPage.counts.saved_active,'2');
   assert.equal(list.scrollTop,12);
-  assert.equal(value.deferredBoardDelete,null);
-});
-
-test('An aborted queued burst refills only when the original outcome is settled',async()=>{
-  for(const unresolved of [true,false]){
-    const {value,deleteBoard,reads,draws,rows}=queuedDeleteFixture();
-    assert.equal(await deleteBoard(0,true),true);
-    value.client.unresolved=unresolved;
-    await value.finishDeferredBoardDelete();
-    assert.deepEqual(rows.map(row=>row.dataset.item),['two','three','survivor']);
-    assert.equal(reads.length,unresolved?0:2);
-    assert.equal(draws.length,unresolved?0:1);
-    assert.equal(value.deferredBoardDelete,null);
-  }
+  assert.equal(value.deferredBoardWindow,null);
 });
 
 function retainedDeleteFixture(){

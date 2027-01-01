@@ -53,29 +53,31 @@ export function applyWorkspaceTargets(workspace,value){
   const saved=value.boards.find(row=>row.entry_id===VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
   const virtual=saved&&snapshotTarget(workspace,saved);
   workspace.boardSettings=saved&&saved!==virtual?{...value,boards:value.boards.map(row=>row===saved?virtual:row)}:value;
-  workspace.capabilities={...workspace.capabilities,preferred_entry_id:value.preferred_entry_id,boards:rows};
-  return workspace.capabilities;
+  return adoptWorkspaceRoster(workspace,{...workspace.capabilities,preferred_entry_id:value.preferred_entry_id,boards:rows},{settings:true});
 }
 
 // Reconcile the selected binding and every retained draft with one roster.
 // A changed display name does not authorize a changed delivery identity.
-export function reconcileEditorTarget(workspace,previous,settings){
-  const selection=workspace.selectedBoard,capabilities=workspace.capabilities;
+export function adoptWorkspaceRoster(workspace,capabilities,{settings=false,activation,retain=false}={}){
+  const selection=workspace.selectedBoard,previous=workspace.capabilities;
+  workspace.capabilities=retain?Object.assign(previous,capabilities):capabilities;
+  if(!selection&&!workspace.editorDrafts&&!workspace.picker)return workspace.capabilities;
   const targets=workspaceTargets(workspace);
   const virtual=workspace.boardSettings?.boards.find(row=>row.entry_id===VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
-  if(settings||capabilities.boards.length||capabilities.setup_status==='ready'||capabilities.has_hidden_boards)
+  const current=workspace.entryId&&resolveRosterTarget(targets,workspace.entryId);
+  if(activation&&activation===current?.entry_id)selection?.adoptActivatedTarget(current);
+  if(settings||selection?.bound&&!current||capabilities.boards.length||capabilities.setup_status==='ready'||capabilities.has_hidden_boards)
     reconcileEditorDrafts(workspace,targets);
   const retained=selection?.bound??visibleConfiguredTargets(previous).find(row=>row.entry_id===workspace.entryId);
-  const current=workspace.entryId&&resolveRosterTarget(targets,workspace.entryId);
   if(workspace.entryId&&(!current||retained&&draftBinding(retained)!==draftBinding(current))){
     workspace.retireSelectedBoard();
     workspace.update();
-    return targets;
+  }else{
+    if(selection?.bound&&current)selection.updateTarget(current);
+    selection?.activeAdapter?.observeSettings(virtual,selection.watch);
+    if(selection?.bound)workspace.update();
   }
-  if(selection?.bound&&current)selection.updateTarget(current);
-  selection?.activeAdapter?.observeSettings(virtual,selection.watch);
-  if(selection?.bound)workspace.update();
-  return targets;
+  return workspace.capabilities;
 }
 
 function snapshotTarget(workspace,saved,verified){
@@ -94,8 +96,15 @@ export function virtualNoteTarget(workspace,verifiedFallback,{current}={}){
   return target?.available===false||target?.visible===false?null:target??(verifiedFallback?noteBoardIdentity(verifiedFallback):null);
 }
 
-export function workspaceTargets(workspace,current,capabilities=workspace.capabilities){
+export function workspaceTargets(workspace,current,capabilities=workspace?.capabilities){
   return visibleConfiguredTargets(capabilities,virtualNoteTarget(workspace,null,{current}));
+}
+
+// Startup and card discovery share the same eligibility proof. A reviewed
+// identity can choose an observer, never supply its Current or enable writes.
+export function authorizedBoardTargets(capabilities,hass,current,workspace){
+  if(hass?.user?.is_admin!==true||hass.connection?.connected===false)return [];
+  return workspaceTargets(workspace,current,capabilities);
 }
 
 export function workspaceTarget(workspace,entry,product,current){

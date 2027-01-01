@@ -9,7 +9,7 @@ import {boardDetailsEditor,validateBoardDetails,setBoardFieldError} from './boar
 import {dialogChrome,syncDialogChrome,savedFeedback,confirmDialogOnEnter} from './dialog-chrome.js';
 import {boardFeedback} from './board-feedback.js';
 import {NativeBoardMetadataSync,changedNativeBoards} from './native-board-metadata-sync.js';
-import {applyWorkspaceTargets,boardIdentity,boardDisplayName,reconcileEditorTarget} from './board-identity.js';
+import {applyWorkspaceTargets,boardIdentity,boardDisplayName,workspaceTargets} from './board-identity.js';
 import {selectEditorFallback} from './workspace-startup-recovery.js';
 import {buttonFamily} from './button-families.js';
 import {VIRTUAL_NOTE_DISPLAY_NAME,VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from './note-board-settings.js';
@@ -472,9 +472,8 @@ export class BoardSettingsPanel {
   updateMetadata(value){
     if(!Array.isArray(this.workspace.capabilities?.boards))return;
     const workspace=this.workspace;
-    const previous=workspace.capabilities;
     applyWorkspaceTargets(workspace,value);
-    const targets=reconcileEditorTarget(workspace,previous,value);
+    const targets=workspaceTargets(workspace);
     const active=workspace.entryId;
     workspace.updatePicker?.();
     if(workspace.name){

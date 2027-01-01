@@ -1,35 +1,10 @@
 """Bounded combined or user-only metadata pages; no payload reads or wire API."""
 
-from dataclasses import dataclass, replace
+from dataclasses import replace
 
 from . import library_pages
 from .domain._library_names import SAVED_CATEGORY_ID
-from .domain.library import LibraryError, _identity
-from .domain.library_names import comparison_key, normalize_name
-from .library_database import LibraryStorageError
-from .library_recent import time_key
-from .library_records import _timestamp
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class CatalogSummary:
-    id: str
-    name: str
-    revision: int
-    category_id: str
-    is_original: bool
-    captured_utc: str | None = None
-    category_name: str | None = None
-    deleted_utc: str | None = None
-    catalog_rank: int | None = None
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class CatalogPage:
-    generation: int
-    entries: tuple[CatalogSummary, ...]
-    next_cursor: library_pages.PageCursor | None
-    previous_cursor: library_pages.PageCursor | None = None
+from .domain.library import LibraryError
 
 
 def items(
@@ -46,135 +21,23 @@ def items(
     visibility=None,
     show_deleted_originals=True,
 ):
-    catalog.guard()
-    records, connection = catalog.records, catalog.connection
     if (
-        type(limit) is not int
-        or not 1 <= limit <= library_pages.PAGE_SIZE
-        or type(trashed) is not bool
-        or type(users_only) is not bool
-        or type(include_details) is not bool
-        or type(backwards) is not bool
-        or type(recent) is not bool
-        or (include_details and not (users_only or trashed or records.product_scope == "Note"))
-        or (recent and not (users_only or trashed))
-    ):
+        include_details and not (users_only or trashed or catalog.records.product_scope == "Note")
+    ) or (recent and not (users_only or trashed)):
         raise LibraryError("invalid_page")
-    include_originals = not trashed or (show_deleted_originals and catalog.has_mutable_originals)
-    if users_only or not include_originals:
-        page = library_pages.page(
-            records,
-            users_only=users_only,
-            category_id=category_id,
-            trashed=trashed,
-            limit=limit,
-            cursor=cursor,
-            include_details=include_details,
-            backwards=backwards,
-            recent=recent,
-            visibility=visibility,
-        )
-        return CatalogPage(
-            page.generation,
-            tuple(
-                CatalogSummary(
-                    entry.id,
-                    entry.name,
-                    entry.revision,
-                    entry.category_id,
-                    False,
-                    entry.captured_utc,
-                    entry.category_name,
-                    entry.deleted_utc,
-                    catalog_rank=entry.rank if not users_only else None,
-                )
-                for entry in page.entries
-            ),
-            page.next_cursor,
-            page.previous_cursor,
-        )
-    if category_id is not None:
-        category_id = _identity(category_id)
-        records.category_state(category_id)
-    collection = connection.execute(
-        "SELECT collection_id FROM collection WHERE singleton=1"
-    ).fetchone()[0]
-    scope = library_pages.board_page_scope(
-        records.product_scope, users_only, category_id=category_id, trashed=trashed, recent=recent
+    return library_pages.page(
+        catalog,
+        users_only=users_only,
+        category_id=category_id,
+        trashed=trashed,
+        limit=limit,
+        cursor=cursor,
+        include_details=include_details,
+        backwards=backwards,
+        recent=recent,
+        visibility=visibility,
+        show_deleted_originals=show_deleted_originals,
     )
-    library_pages.check_page_cursor(cursor, collection, records.generation, scope)
-    condition, visibility_parameters = library_pages.board_visibility(
-        visibility, product=records.product_scope
-    )
-    sql = (
-        "WITH candidates AS (SELECT id,name,revision,category_id,rank,name_key,0 AS original,deleted_category_name AS archived_category,captured_utc,deleted_utc "
-        f"FROM items WHERE trashed=? AND ({condition})"
-        " UNION ALL SELECT o.id,a.name,o.revision,o.category_id,o.rank,a.name_key,1,NULL,NULL,"
-        "(SELECT deleted_utc FROM catalog_deletions WHERE id=o.id) FROM catalog_overlays o "
-        "JOIN catalog_assets a ON a.id=o.id WHERE o.hidden=? AND o.purged=0) "
-        "SELECT CASE WHEN length(id)=36 THEN id END, "
-        "CASE WHEN length(CAST(name AS BLOB))<=320 THEN name END,revision,"
-        "CASE WHEN length(category_id)=36 THEN category_id END,"
-        + (time_key("deleted_utc") if recent else "rank")
-        + " AS sort_key,"
-        "CASE WHEN length(name_key)<=640 THEN name_key END,original"
-    )
-    if include_details:
-        category_name = "COALESCE(archived_category,(SELECT name FROM categories WHERE id=candidates.category_id))"
-        sql += f",CASE WHEN length(CAST({category_name} AS BLOB))<=320 THEN {category_name} END,CASE WHEN length(deleted_utc)<=40 THEN deleted_utc END,CASE WHEN length(captured_utc)<=40 THEN captured_utc END"
-    if recent:
-        sql += ",rank"
-    sql += " FROM candidates WHERE 1=1"
-    parameters = [int(trashed), *visibility_parameters, int(trashed)]
-    if category_id is not None:
-        sql += " AND category_id=?"
-        parameters.append(category_id)
-    tail, tail_parameters = library_pages.item_page_tail(cursor, limit, backwards=backwards)
-    sql += tail
-    parameters.extend(tail_parameters)
-    rows = connection.execute(sql, parameters).fetchall()
-    selected, continuation, previous = library_pages.page_window(
-        rows, collection, records.generation, scope, limit, cursor, backwards=backwards
-    )
-    entries = []
-    try:
-        for row in selected:
-            identity, name, revision, category, sort_key, key, original = row[:7]
-            rank = row[-1] if recent else sort_key
-            if (
-                normalize_name(name) != name
-                or key != comparison_key(name).encode("utf-8")
-                or type(revision) is not int
-                or revision < 1
-                or type(sort_key) is not int
-                or not 1 <= sort_key <= 2**63 - 1
-                or type(rank) is not int
-                or not 1 <= rank <= 2**63 - 1
-                or original not in (0, 1)
-            ):
-                raise ValueError()
-            if include_details and normalize_name(row[7]) != row[7]:
-                raise ValueError()
-            if include_details and row[8] is not None:
-                _timestamp(row[8])
-            if include_details and row[9] is not None:
-                _timestamp(row[9])
-            entries.append(
-                CatalogSummary(
-                    _identity(identity),
-                    name,
-                    revision,
-                    _identity(category),
-                    bool(original),
-                    captured_utc=row[9] if include_details else None,
-                    category_name=row[7] if include_details else None,
-                    deleted_utc=row[8] if include_details else None,
-                    catalog_rank=rank if recent else None,
-                )
-            )
-    except ValueError, TypeError:
-        raise LibraryStorageError("invalid_library_store") from None
-    return CatalogPage(records.generation, tuple(entries), continuation, previous)
 
 
 def active_category_counts(catalog, visibility, *, include_originals=True, product=None):
@@ -194,7 +57,7 @@ def active_category_counts(catalog, visibility, *, include_originals=True, produ
             parameters,
         )
     )
-    if include_originals:
+    if include_originals and library_pages.originals_visible(catalog):
         for category, count in connection.execute(
             "SELECT category_id,count(*) FROM catalog_overlays WHERE purged=0 AND hidden=0 "
             "GROUP BY category_id"
@@ -217,11 +80,8 @@ def categories(
     visibility=None,
     show_deleted_originals=True,
 ):
-    catalog.guard()
-    if type(users_only) is not bool:
-        raise LibraryError("invalid_page")
     page = library_pages.page(
-        catalog.records,
+        catalog,
         categories=True,
         users_only=users_only,
         limit=limit,
@@ -229,13 +89,15 @@ def categories(
         include_counts=include_counts,
         visibility=visibility,
     )
-    if not include_counts or users_only:
+    if not include_counts or users_only or not library_pages.originals_visible(catalog):
         return page
 
     # The number of groups is bounded by the installed catalog size, not
     # the number of user Boards or categories in the collection.
     sql = "SELECT category_id,hidden,count(*) FROM catalog_overlays WHERE purged=0"
-    if not show_deleted_originals or not catalog.has_mutable_originals:
+    if not library_pages.originals_visible(
+        catalog, deleted=True, show_deleted_originals=show_deleted_originals
+    ):
         sql += " AND hidden=0"
     overlays = {
         (category, hidden): count

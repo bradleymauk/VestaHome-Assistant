@@ -1,5 +1,5 @@
 // Read-only native startup discovery. No command, original or publication is retried.
-import {resolveRosterTarget,readBoardCapabilities,visibleConfiguredTargets,workspaceTargets} from './board-identity.js';
+import {authorizedBoardTargets,resolveRosterTarget,readBoardCapabilities,visibleConfiguredTargets,workspaceTargets} from './board-identity.js';
 import {captureBrowserAuthority} from './record-read-scope.js';
 import {VIRTUAL_NOTE_STARTUP_ENTRY_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID,noteBoardIdentity,readVerifiedSnapshot} from './note-board-settings.js';
 
@@ -38,7 +38,7 @@ export class WorkspaceStartupRecovery{
     const snapshot=note?.available?await this.readVirtualNote(hass,note.values):null;
     if(!w.isConnected||w.capabilities!==previous||w.loadGeneration!==generation||!authority(w._hass??w.hass)
       ||w.notePlayground!==note||w.entryId!==retained||entryQuery()!==query)return;
-    const rows=snapshot?.visible?workspaceTargets(w,snapshot,capabilities):visibleConfiguredTargets(capabilities);
+    const rows=authorizedBoardTargets(capabilities,hass,snapshot,snapshot?.visible?w:null);
     return {target:resolveRosterTarget(rows,null,capabilities.preferred_entry_id),snapshot};
   }
   async readInitial(hass,read){

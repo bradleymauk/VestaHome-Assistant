@@ -4206,25 +4206,11 @@ older whole private store. Future full-host backup/restore and origin/coordinato
 handshake admission must review stale approval reconciliation; no backup copy
 automatically grants access in this slice.
 
-`gateway_approval_host.py` owns one loop, one retained worker and synchronous
-admission closure. Read revalidation and writes retire runtime grants before I/O.
-Cancellation of a waiter never cancels/abandons actual worker completion or
-reactivates a late approval. Explicit successful Save may finish after cancellation;
-the resulting intent remains inactive. Exceptions block admission until reload.
-Repeated stop calls share one 60-second deadline while the actual worker remains
-owned. A completed durable state may still be recorded during shutdown without
-opening admission. Caller-side identity is checked before dispatch and before a
-private result; no HA object/check is accessed on the worker thread.
-
-Only explicit resume activates a saved row after current principal/installation,
-client and durable epoch checks; ordinary grant/read/delivery checks remain live.
-This does not solve SQL content-operation precommit authorization: approval intent
-may finish storing after revocation, but the revoked principal cannot activate it.
-One approval host per installation is required; external database edits or another
-process are not live revocation notifications to an already active host. Durable
-approval backend availability does not authorize exposing pairing, enabling sync,
-credential provisioning or scheduling. Installed HA/executor, Linux filesystem,
-backup/restore and independent .NET/Python wire acceptance remain separate gates.
+The standalone approval worker was retired. The store remains independently
+testable. The installed runtime uses one guarded ledger, provisioning owner
+and session owner. They fence admission before draining retained work and
+check the current principal before private delivery. Completing a durable
+write cannot activate a grant. Explicit Resume still requires a fresh review.
 
 ### Candidate pairing binding
 
@@ -4332,24 +4318,11 @@ denies without pruning or reuse. These are offline safety limits, not a deployed
 product capacity/retention policy. The parent candidate owns the pending BRAD
 production retention/capacity review. Digests do not authenticate a malicious host.
 
-`gateway_ledger_host.py` retains one worker through waiter cancellation and checks
-fresh principal ownership plus a trusted installation/coordinator/history predicate
-before dispatch and before private delivery. It never activates grants or exposes
-Resume. Read-only lookup reloads the complete store and filters by the exact
-original user/token/client, including after Unpair removes its registration.
-Unknown/expired omit original snapshots; a foreign principal cannot discover
-receipt existence. Invalid current authority, changed history or unavailable/
-corrupt state is failure, never unknown. A commit after cancellation/revocation
-can remain durable without a private reply or permission activation. Read is
-required after uncertain failures; no write retry is automatic. Shutdown closes
-admission before awaiting retained work and shares one bounded drain deadline.
-
-This host is not installed and must not run beside an active ApprovalHost. No
-setup/command/UI/sync wiring is added. Installed coordinator/history ownership and
-independent checkpoint advancement, runtime grant retirement, worker-side
-current-authority/precommit fencing, enclosing mutation/Describe/failure schemas,
-production retention and installed Linux/HA acceptance remain gates. Process-exit
-tests do not prove power-loss durability or whole-host rollback detection.
+The guarded ledger owns recovery and filters receipts by the exact original
+user, token and client. Unpair can be reconciled after registration removal.
+Changed ownership or unavailable storage cannot grant access. A commit after
+cancellation may remain durable without a private reply. Recovery rereads the
+original operation and never automatically repeats a write.
 
 ### Offline persistent coordinator/history owner (BACK-055)
 
@@ -4400,13 +4373,8 @@ obsolete activation never activates on late worker completion. Shutdown closes
 admission before its shared bounded drain and keeps path ownership until actual
 completion.
 
-This owner remains unregistered and has no production paths, HA setup/Describe
-command, runtime grants, endpoint or sync wiring. The separate host-only
-checkpoint persistence and trusted-review components below supply explicit
-management seams, not installed adapters. The
-read-only ledger predicate seam is tested; **do not compose mutable LedgerHost
-operations with it** until independent checkpoint advancement, lost-commit
-reconciliation and current-authority/precommit fences are implemented together.
+The installed gateway composes identity ownership with the guarded ledger.
+The coordinator reads its checkpoint expectation from that same owner.
 External database edits are not live notifications; maintenance must stop/suspend
 the one host. In-process path ownership is not a multi-process/host lock or a
 sandbox against hostile same-user filesystem replacement. A copied whole host
@@ -4435,14 +4403,9 @@ and exactly the next ledger generation. Same-generation replacements, rollback,
 skipped generations and changed histories require separate management, not this
 advance operation. SQLite compares the complete expected record before saving.
 
-`CheckpointHost` loads the provider through the retained executor and exposes a
-synchronous expectation only after a successful complete read. Unknown or failed
-reads are unavailable, never fresh absence. Every read/write retires coordinator
-admission before I/O; loading, confirmation and restart never activate it. Only
-the exact one-shot host review object can confirm a checkpoint. Cancellation
-keeps actual writes owned, suppresses late publication and requires a reread;
-a lost commit is not replayed or described as rolled back. Stop fences first,
-drains work and retains exclusive in-process path ownership until completion.
+The standalone checkpoint worker was retired. The installed guarded ledger
+retains the worker through cancellation and fences admission until readback.
+Provisioning and explicit trusted management operations own store changes.
 
 `PairingReviewOwner` captures an explicit trusted host decision under a current
 coordinator-generation lease and live dedicated principal. Its independently
@@ -4457,9 +4420,7 @@ metadata prevents consumption. Consumption returns a private host snapshot only:
 it does not persist the proposed ledger, activate a grant or emit a response.
 
 No network decoder, setup hook or frontend can self-approve through these
-host-only components. The version-one CheckpointHost and legacy LedgerHost must
-not be composed as a mutable transaction using the read-only CoordinatorOwner
-predicate. The guarded composition below owns that separate protocol. Production
+host-only components. The guarded composition below owns that protocol. Production
 placement/independence, restore management, HA command dispatch and approval UI
 remain BACK-055 gates. A whole-host copy including the checkpoint still cannot
 prove its own freshness. No imported contract/lock or wire schema is changed.
@@ -5169,18 +5130,12 @@ identities and overlay metadata; it never loads user boards or enumerates their
 Deleted collection. The UI reviews that exact global original snapshot, or its
 explicit current-page user/original selection, before requesting recovery.
 
-`domain/catalog_library.py` extends only the synchronous memory reference with
-the admitted original/replacement lifecycle. A review captures catalog/overlay/user
-revisions, generation and the complete existing preview. Its new message argument
-is an explicit immutable captured draft, never a later editor read. Failed/no-op
-commands retain the reference's atomic/generation rules. Additional reference
-placement/order methods now combine immutable original views with active user
-items, apply exact generation-fenced permutations, preserve custom original slots
-through replacement/restore, move original metadata independently from a moved
-user replacement, and validate atomic drag-to-new-category. Category rename/order
-reuse user-reference identity rules; Saved stays protected/last. These extra
-methods have independent Python checks and a declared shared category subset.
-SQL/UI adoption still needs its separate persistence gates. Category removal stages
+`domain/catalog_library.py` defines the immutable overlay and review records.
+`CatalogMutations` extends `LibraryMutations` for original and replacement
+operations on transaction-local records. Shared lifecycle, category and recovery
+vectors run against these commands using disposable SQLite stores. Each
+successful command is checked on reopen. Reviews capture the current catalog,
+overlay, linked item, generation and preview. Category removal stages
 original placement/visibility, active-user moves/archives and retained category
 metadata together. Keep/empty removal moves every assigned original to Saved,
 including hidden originals, matching Windows' current path; already-Deleted users
@@ -5189,17 +5144,11 @@ users once with a shared timestamp. Recovery, first replacement and rename-away
 can stage missing-category recreation with a collision-safe name, retaining its
 ID and position. Failed name/clock/identity checks leave neither partial group
 changes nor an empty recreated category. Missing recovery metadata fails closed.
-The shared category subset is authenticated through the committed-source importer;
-it must not be mistaken for an installed/persistent catalog implementation. Its limited
-Windows cases do not establish complete identity-safe category recovery parity.
-The user-only memory owner adds only a recovery-name policy hook. No SQL/HA owner
-instantiates this reference; it must not be serialized or used as a runtime
-whole-collection cache. Shared traces drive actual Windows commands and this
-independent Python reference.
+The shared category subset is authenticated through the committed-source importer.
+Its limited Windows cases do not establish complete category recovery parity.
 
-The approved independent Library domain/transactional storage and desktop flow
-are in [LIBRARY_DESIGN.md](LIBRARY_DESIGN.md). The memory reference and explicitly
-synthetic UI are complemented by a record-level SQLite backend and domain-owned
+The independent Library domain, transactional storage and desktop flow
+are in [LIBRARY_DESIGN.md](LIBRARY_DESIGN.md). The record-level SQLite backend has a
 startup/stop adapter. An admin-only Library command and typed permanent
 Save/Library panel are implemented. Repository Issues track delivery and qualification.
 
@@ -5329,17 +5278,19 @@ loading/saving the whole memory Library. `library_repository.py` owns same-threa
 connections, explicit BEGIN IMMEDIATE admission, rollback and post-COMMIT results.
 `library_database.py` owns explicit first-use creation, integrity inspection and
 backup; `library_schema.py` owns the private candidate tables/indexes. Domain code
-imports no SQL, filesystem or HA API. The memory implementation remains an
-independent behavior reference. Shared recovery-name allocation now accepts either
-an in-memory namespace or indexed probes, with identical Unicode/casing rules.
+imports no SQL, filesystem or HA API. Recovery-name allocation uses indexed
+occupancy probes and the shared Unicode and casing rules.
 
 The repository has no list-all API or implicit path/registration. The separate
 library_host module supplies the HA-private path and process lifetime.
-`library_receipts.py` owns explicitly reserved, request-bound retry
-tokens and bounded original-result metadata committed with mutations;
-`library_pages.py` owns payload-free generation-fenced keyset pages. Future runtime
-mutation admission must use prepare/execute/reconcile, not the direct mutation
-primitives retained for domain/adapter tests. `library_validation.py` streams
+`library_receipts.py` owns reserved, request-bound retry
+tokens and bounded original-result metadata committed with mutations.
+`library_pages.py` owns one generation-fenced metadata projection for Boards.
+Saved and Deleted reads use the same validation and keyset ordering with optional
+original candidates. Category counts and delta positions use the same original
+eligibility rule. Bulk positions use one ordered window over scoped records.
+Single positions count authorized predecessors directly. Mutations use
+prepare/execute/reconcile. `library_validation.py` streams
 read-only semantic startup checks under a cooperative deadline, including schema,
 names/payloads/recovery references and receipt consistency. `library_service.py`
 owns single-loop startup/admission and one retained executor operation with no
@@ -5375,8 +5326,8 @@ prepare/execute/reconcile receipt fences and original-token retry apply.
 
 `domain/library_names.py` consumes generated frozen ordinal/trim/UTF-16 rules
 from the authenticated shared subset; `domain/library.py` owns immutable records
-and atomic synchronous in-memory command semantics for tests/prototypes. Neither
-imports HA, persistence or provider APIs. The old browser-only Library reference
+and identity checks. Neither imports HA, persistence or provider APIs.
+The old browser-only Library reference
 and alternate review dialogs were removed; preview composition now uses the
 production UI and disposable production storage path described above.
 
@@ -5385,10 +5336,7 @@ owns protected Saved, revision-checked rename, generation-fenced category remova
 and exact identity ordering. Category removal stages all active-item reference or
 Deleted changes together; recovery stages category recreation and item restoration
 together. Removed-category identity/name/position metadata is distinct from minimal
-purged-item markers. The memory model is synchronous with no concurrent admission,
-HA event-loop I/O, durable transaction or receipt guarantee. Its complete tuple
-views and collection scans are reference-test conveniences, not production paging
-or performance evidence. The product panel exposes category rename/removal and complete-ID keyboard
+purged-item markers. The product panel exposes category rename/removal and complete-ID keyboard
 ordering through the existing authenticated receipt boundary. It gathers bounded
 metadata pages, not board payloads, for exact permutations. This is not a live
 installation or hosted synthetic-demo update; FRONTEND.md owns the UI details.

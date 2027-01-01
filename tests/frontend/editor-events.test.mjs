@@ -18,7 +18,7 @@ import {recordNode,withRecordDom} from './record-test-dom.mjs';
 import {VIRTUAL_NOTE_DISPLAY_NAME,VIRTUAL_NOTE_STARTUP_ENTRY_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from '../../custom_components/vestahome/frontend/note-board-settings.js';
 import {NotePlayground} from '../../custom_components/vestahome/frontend/note-playground.js';
 import {SchedulePanel} from '../../custom_components/vestahome/frontend/schedule-panel.js';
-import {SelectedBoardSession,BoardSession,canPublishEditor} from '../../custom_components/vestahome/frontend/session.js';
+import {SelectedBoardSession,BoardSession,canPublishEditor,captureEditorSession} from '../../custom_components/vestahome/frontend/session.js';
 import {EditorDrafts,discardReconnectDraft} from '../../custom_components/vestahome/frontend/reconnect-draft.js';
 import {BoardSettingsPanel} from '../../custom_components/vestahome/frontend/board-settings-panel.js';
 
@@ -152,12 +152,61 @@ for(const product of ['Flagship','Note'])test(product+' Hide, Show and rebind re
   }
 });
 
-test('A delayed Rotation capabilities read cannot undo Hide or replace a newer verified binding',async()=>{
+for(const [product,virtual] of [['Flagship',false],['Note',false],['Flagship',true]])test(
+  product+' '+(virtual?'virtual':'physical')+' Rotation-first roster changes reconcile the held editor',async()=>{
+  for(const change of ['hide','replace','rename','activate','disconnected']){
+    const activating=change==='activate'||change==='disconnected';
+    const entry_id='selected',board={entry_id,product,virtual,name:'Before',...virtual?{}:{publication_mode:'connected'},
+      ...activating?{}:{shared_board:'first'}};
+    const next={...board,...change==='hide'?{visible:false}:change==='rename'?{name:'After'}:{shared_board:'second'}};
+    const capabilities={boards:[board],glyphs:{A:'A'},logical_values:['A','Blank'],shared_execution:true,setup_status:'ready'};
+    let deliver;
+    const hass={user:{is_admin:true,id:'actor'},connection:{connected:true,addEventListener(){},removeEventListener(){},
+      subscribeMessage:async callback=>{deliver=callback;return ()=>{};}},
+      callWS:async command=>{assert.equal(command.type,'vestahome/capabilities');return {...capabilities,boards:[next]};}};
+    const workspace=Object.assign(Object.create(Workspace.prototype),{_hass:hass,isConnected:true,capabilities,
+      editorDrafts:new EditorDrafts(()=>hass),values:new Set(capabilities.logical_values),libraryPanel:{client:{}},
+      session:new BoardSession(()=>{}),update(){},updatePicker(){},startCurrentMotion(){},stopCurrentMotion(){},stopPreview(){}});
+    const selected=workspace.selectedBoard=new SelectedBoardSession(workspace);
+    selected.bind(board);await selected.connect();workspace.draft.type('A');
+    deliver({sequence:1,state:{current:workspace.draft.message(),read_success:true,stale:false,virtual,publish_status:'idle',readback_status:'idle'}});
+    const review=captureEditorSession(workspace),draft=workspace.draft;
+    assert.equal(review.current(),true);assert.equal(canPublishEditor(workspace),!activating);
+    const preview=Object.assign(Object.create(RotationTargetPreview.prototype),{editor:{owner:{workspace}}});
+    if(change==='disconnected')workspace.session.disconnect();
+    await preview.refreshTargets(()=>{},activating?entry_id:null);
+    const kept=change==='rename'||change==='activate';
+    assert.equal(review.current(),change==='rename');
+    assert.equal(canPublishEditor(workspace,review),change==='rename');
+    assert.equal(review.readiness.schedule,change==='rename');
+    assert.equal(canPublishEditor(workspace),kept);
+    assert.equal(workspace.editorDrafts.entries.size,Number(kept));
+    assert.equal(workspace.canCopyLive,kept);
+    if(kept){
+      assert.equal(workspace.editorDrafts.current(next),draft);
+      assert.equal(selected.publication.target,next.shared_board);
+      assert.equal(selected.bound.name,next.name);
+    }else{
+      assert.equal(selected.bound,null);
+      selected.bind(board);
+      assert.notEqual(workspace.draft,draft);
+      assert.equal(review.current(),false);
+    }
+    selected.release();
+  }
+});
+
+for(const reason of ['hide','account','generation','startup'])test('A delayed Rotation capabilities read cannot restore an older roster after '+reason,async()=>{
   const pending=Promise.withResolvers();
   const workspace={_hass:{connection:{connected:true},callWS:()=>pending.promise},capabilities:{boards:[]}};
   const preview=Object.assign(Object.create(RotationTargetPreview.prototype),{editor:{owner:{workspace}}});
+  const roster={boards:[{entry_id:'peer',available:true,shared_board:'current'}]};
+  if(reason!=='hide')applyWorkspaceTargets(workspace,roster);
   const read=preview.refreshTargets(()=>{});
-  applyWorkspaceTargets(workspace,{boards:[{entry_id:'peer',available:true,shared_board:'current'}]});
+  if(reason==='hide')applyWorkspaceTargets(workspace,roster);
+  if(reason==='account')workspace._hass.user={id:'other'};
+  if(reason==='generation')workspace.loadGeneration=2;
+  if(reason==='startup')workspace.capabilities.boards=[...workspace.capabilities.boards];
   pending.resolve({boards:[{entry_id:'hidden',product:'Flagship'},{entry_id:'peer',product:'Flagship',shared_board:'stale'}]});
   await assert.rejects(read,error=>error.code==='library_session_changed');
   assert.deepEqual(preview.choices().map(row=>row.shared_board),['current']);

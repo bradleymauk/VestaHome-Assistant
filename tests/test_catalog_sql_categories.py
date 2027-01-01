@@ -44,6 +44,7 @@ class CatalogSqlCategoryTests(CatalogMutationFixture, unittest.TestCase):
         )
         cases = [case for case in fixture["cases"] if "python" in case["consumers"]]
         self.assertEqual((fixture["schemaVersion"], len(cases)), (1, 4))
+        self.assertEqual(len({case["id"] for case in cases}), 4)
         for case in cases:
             with self.subTest(case=case["id"]):
                 path = self.fresh()
@@ -244,3 +245,70 @@ class CatalogSqlCategoryTests(CatalogMutationFixture, unittest.TestCase):
         with self.assertRaisesRegex(LibraryError, "protected_category"):
             self.remove(path, SAVED_CATEGORY_ID, "delete")
         self.assertEqual(path.read_bytes(), before)
+
+    def test_recovering_an_original_recreates_its_category_and_preserves_moved_replacement(self):
+        for action in ("restore", "rename"):
+            with self.subTest(action=action):
+                path = self.fresh()
+                category = self.category(path)
+                item, _ = self.save(path, "Blue")
+                moved = self.act(
+                    path,
+                    lambda commands, item=item: commands.edit_saved_metadata(
+                        item.id, item.revision, category_id=SAVED_CATEGORY_ID
+                    ),
+                )
+                self.remove(path, category, "delete")
+                generation = self.inspect(path).generation
+                if action == "restore":
+                    self.original(path, "restore_original")
+                    expected = "Candle - revised"
+                else:
+                    expected = "Personal candle"
+                    self.act(
+                        path,
+                        lambda commands, moved=moved, expected=expected: (
+                            commands.edit_saved_metadata(moved.id, moved.revision, name=expected)
+                        ),
+                    )
+                self.assertEqual(self.inspect(path).generation, generation + 1)
+                (retained,) = self.users(path)
+                self.assertEqual(
+                    (retained.name, retained.category_id), (expected, SAVED_CATEGORY_ID)
+                )
+                self.assertEqual(
+                    (retained.id, retained.message, retained.order, retained.captured_utc),
+                    (item.id, item.message, item.order, item.captured_utc),
+                )
+                self.assertIn(CANDLE, [row[0] for row in self.graphics(path, category)])
+                self.assertIsNone(
+                    self.transact(
+                        path, lambda catalog: catalog.get(CANDLE).replacement_id, write=False
+                    )
+                )
+
+    def test_allocation_failure_or_stale_drag_and_failed_replacement_leave_no_category(self):
+        path = self.fresh()
+        self.new_id = lambda: CANDLE
+        before = path.read_bytes()
+        for identity, revision in ((CANDLE, 1), (CANDLE, 2), ([], 1)):
+            with self.assertRaises(LibraryError):
+                self.act(
+                    path,
+                    lambda commands, i=identity, r=revision: commands.move_graphic_to_new_category(
+                        i, r, 0, "New"
+                    ),
+                )
+            self.assertEqual(path.read_bytes(), before)
+        self.new_id = lambda: next(self.ids)
+        category = self.category(path)
+        self.remove(path, category, "delete")
+        before = path.read_bytes()
+        self.now = lambda: datetime(2026, 1, 1)
+        with self.assertRaisesRegex(LibraryError, "invalid_clock"):
+            self.save(path, "Blue")
+        self.assertEqual(path.read_bytes(), before)
+        self.now = lambda: datetime(2026, 2, 1, tzinfo=UTC)
+        item, _ = self.save(path, "Blue")
+        self.assertEqual(item.category_id, category)
+        self.assertEqual([row[0] for row in self.graphics(path, category)], [item.id])

@@ -1,8 +1,9 @@
 import {ROTATION_LABELS} from './board-labels.js';
 import {measureLibraryWork} from './library-timing.js';
 import {libraryError} from './library-client.js';
-import {boardRoute,installBoardTargetPicker,readBoardCapabilities,resolveRosterTarget,selectedWorkspaceTarget,workspaceTargets} from './board-identity.js';
+import {adoptWorkspaceRoster,boardRoute,installBoardTargetPicker,readBoardCapabilities,resolveRosterTarget,selectedWorkspaceTarget,workspaceTargets} from './board-identity.js';
 import {friendlyDateTime} from './date-display.js';
+import {captureBrowserAuthority} from './record-read-scope.js';
 import {schedulePublicationPending,BoardSession,BoardObservation,captureCurrentAdmission} from './session.js';
 
 // A Rotation borrows an exact matching workspace stream. An alternate
@@ -70,12 +71,14 @@ export class RotationTargetPreview{
     }).catch(()=>{/* Optional metadata recovery never writes or replays a publication. A later valid stream state may retry within the bound. */})
       .finally(()=>{if(this.repair===ticket)this.repair=null;});
   }
-  async refreshTargets(check){
-    const workspace=this.editor.owner.workspace,hass=workspace._hass,connection=hass?.connection,baseline=workspace.capabilities;
+  async refreshTargets(check,activation){
+    const workspace=this.editor.owner.workspace,hass=workspace._hass,authorized=captureBrowserAuthority(hass),baseline=workspace.capabilities;
+    const generation=workspace.loadGeneration,rows=baseline?.boards;
     const capabilities=await readBoardCapabilities(hass);check();
-    if(workspace.capabilities!==baseline||workspace._hass?.connection!==connection||connection?.connected===false)throw libraryError('library_session_changed');
-    // Adopt one native roster generation without rebuilding the workspace or draft.
-    workspace.capabilities={...baseline,boards:capabilities.boards};
+    if(workspace.capabilities!==baseline||baseline?.boards!==rows||workspace.loadGeneration!==generation||!authorized(workspace._hass)
+      ||hass.connection?.connected===false)throw libraryError('library_session_changed');
+    adoptWorkspaceRoster(workspace,capabilities,{activation});
+    workspace.updatePicker?.();
   }
   async select(check){
     const {editor}=this,workspace=editor.owner.workspace;

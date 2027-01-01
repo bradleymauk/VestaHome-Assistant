@@ -6,7 +6,8 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from custom_components.vestahome.connected_library_repository import ConnectedLibraryRepository
-from custom_components.vestahome.domain.library import SAVED_CATEGORY_ID, LibraryError
+from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
+from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.message import LogicalMessage, NoteMessage
 from custom_components.vestahome.library_database import LibraryStorageError
 from tests.test_connected_library import CANDLE, ConnectedLibraryFixture

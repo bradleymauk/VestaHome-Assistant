@@ -1,9 +1,9 @@
 import {VestaHomeView} from './board-view.js';
 import {BoardObservation} from './session.js';
 import {styles} from './styles.js';
-import {boardDisplayName,boardIdentity,boardRoom,installBoardTargetPicker,readBoardCapabilities,resolveRosterTarget} from './board-identity.js';
+import {authorizedBoardTargets,boardDisplayName,boardIdentity,boardRoom,installBoardTargetPicker,readBoardCapabilities,resolveRosterTarget} from './board-identity.js';
 import {UI_LABELS} from './board-labels.js';
-import {dashboardCardStub,dashboardTargets,observeDashboardContext,retireDashboardCard} from './dashboard-handoff.js';
+import {dashboardCardStub,observeDashboardContext,retireDashboardCard} from './dashboard-handoff.js';
 import {VIRTUAL_NOTE_WORKSPACE_TARGET_ID,noteBoardIdentity,observeSnapshot} from './note-board-settings.js';
 import {NOTE_ROWS,NOTE_COLUMNS} from './editor.js';
 import {renderNotePreview} from './board-renderer.js';
@@ -73,11 +73,9 @@ export class VestaHomeCardEditor extends HTMLElement {
         });
         if(this.boardRead!==read)return;
       }
-      this.boards=dashboardTargets(result,hass);
-      this.status.textContent=this.boards.length?'':'No configured boards are available.';
-      this.render();
+      this.adoptChoices();
       if(hass.user?.is_admin===true){
-        this.noteBoardWatch=observeSnapshot(this,{blocked:()=>Boolean(this.boardRead),accept:note=>this.showNoteChoice(note)});
+        this.noteBoardWatch=observeSnapshot(this,{blocked:()=>Boolean(this.boardRead),accept:note=>this.adoptChoices(note)});
         await this.noteBoardWatch.refresh();
       }
     } catch {
@@ -91,12 +89,8 @@ export class VestaHomeCardEditor extends HTMLElement {
       }
     }
   }
-  showNoteChoice(note){
-    const rows=dashboardTargets(this.capabilities,this._hass,note);
-    const previous=this.boards.find(board=>board.entry_id===VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
-    const current=rows.find(board=>board.entry_id===VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
-    if(previous?.appearance===current?.appearance&&previous?.area_id===current?.area_id&&previous?.name===current?.name)return;
-    this.boards=rows;
+  adoptChoices(snapshot){
+    this.boards=authorizedBoardTargets(this.capabilities,this._hass,snapshot);
     this.status.textContent=this.boards.length?'':'No configured boards are available.';
     this.render();
   }
@@ -152,7 +146,7 @@ export class VestaHomeCard extends VestaHomeView {
   }
   dashboardTarget(capabilities,requested){
     if(this.isVirtualNoteCard)return noteBoardIdentity(this.observation?.visibleSnapshot);
-    const entry=requested&&resolveRosterTarget(dashboardTargets(capabilities,this.hass),requested);
+    const entry=requested&&resolveRosterTarget(authorizedBoardTargets(capabilities,this.hass),requested);
     if(entry)this.cardProduct=entry.product??'Flagship';
     return entry;
   }
@@ -177,8 +171,8 @@ export class VestaHomeCard extends VestaHomeView {
     if(!this.isConnected||generation!==this.loadGeneration||revision!==this.boardEligibilityRevision||
       hass.connection!==this.hass?.connection||hass.user?.id!==this.hass?.user?.id||
       hass.user?.is_admin!==this.hass?.user?.is_admin||entryId!==this.config?.entry_id)return;
-    const selectable=resolveRosterTarget(dashboardTargets(result,hass),entryId);
-    const displayed=resolveRosterTarget(dashboardTargets(this.capabilities,hass),entryId);
+    const selectable=resolveRosterTarget(authorizedBoardTargets(result,hass),entryId);
+    const displayed=resolveRosterTarget(authorizedBoardTargets(this.capabilities,hass),entryId);
     if(displayed&&!selectable){
       this.clearBoardCard(result);
     }else if(selectable&&(!displayed||displayed.product!==selectable.product)){
@@ -227,7 +221,7 @@ export class VestaHomeCard extends VestaHomeView {
     // Virtual Note obtains visibility with its Current snapshot. Other boards
     // have a separate directory entry and an identity-bound Current stream.
     const virtualNote=this.isVirtualNoteCard;
-    const target=authorized&&!virtualNote&&dashboardTargets(this.capabilities,this.hass)
+    const target=authorized&&!virtualNote&&authorizedBoardTargets(this.capabilities,this.hass)
       .find(board=>board.entry_id===id&&(board.product??'Flagship')===this.cardProduct);
     const state=virtualNote?(authorized?this.observation?.visibleSnapshot:null)
       :target&&this.session.entryId===id&&this.session.product===this.cardProduct?this.session.state:null;

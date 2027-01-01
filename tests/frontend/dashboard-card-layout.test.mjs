@@ -58,9 +58,11 @@ test('The existing dashboard card paints and retires only the admitted Note fram
     card.hass=hass;
     assert.equal(card.name.textContent,VIRTUAL_NOTE_DISPLAY_NAME);
     const editor=Object.assign(Object.create(VestaHomeCardEditor.prototype),{_hass:hass,capabilities:{boards:[]},boards:[],status:{},render(){}});
-    editor.showNoteChoice({...reply,name:'Before'});
-    editor.showNoteChoice({...reply,name:'After'});
+    editor.adoptChoices({...reply,name:'Before'});
+    editor.adoptChoices({...reply,name:'After'});
     assert.equal(editor.boards[0].name,'After');
+    editor.adoptChoices({...reply,visible:false});
+    assert.deepEqual(editor.boards,[]);
     assert.equal(card.current.dataset.finish,'White');
     assert.equal(card.cardRoom.children[0].children[1].textContent,'Office');
     assert.equal(card.current.children.length,45);
