@@ -80,7 +80,12 @@ async def test_capabilities_have_only_loaded_identity_and_logical_metadata(hass,
     client.async_handle({"id": 1, "type": CAPABILITIES_COMMAND})
     result = replies[0]["result"]
     assert result["boards"] == [
-        {"entry_id": loaded.entry_id, "name": "Synthetic room", "publication_mode": "direct"}
+        {
+            "entry_id": loaded.entry_id,
+            "name": "Synthetic room",
+            "product": "Flagship",
+            "publication_mode": "direct",
+        }
     ]
     assert result["glyphs"]["a"] == "A"
     assert result["glyphs"]["°"] == "Degree"
