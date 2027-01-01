@@ -27,7 +27,7 @@ test('Reviewed purge consent stays with its client and uses the shared Board or 
 });
 
 test('Board overwrites accept only their own preparation through held consent',async()=>{
-  for(const product of [null,'Note']){
+  for(const product of ['Flagship','Note']){
     for(const competing of [false,true]){
       const {client,state}=fixture({warning:true});
       client.product=product;

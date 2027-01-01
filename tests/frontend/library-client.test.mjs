@@ -688,7 +688,7 @@ for(const product of ['Flagship','Note'])test(product+' rejects incomplete owner
   const {client}=harness(({op})=>{
     return {version:2,result:op==='get'?row:{generation:'9',...(op==='find_name'?{entry:row}:{entries:[row]})}};
   });
-  client.owned=true;client.catalog=true;client.product=product==='Note'?product:null;
+  client.owned=true;client.catalog=true;client.product=product;
   for(const read of [()=>client.get(id),()=>client.boardDetails([{id}],'9'),()=>client.find('Board')])
     await assert.rejects(read(),{code:'invalid_library_response'});
 });

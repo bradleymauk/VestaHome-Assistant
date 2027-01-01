@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "repository": "https://github.com/bradleymauk/VestaHome.git",
-  "revision": "89da6a3d17518d85d80806f7a40a5a9e0e37631d",
+  "revision": "fc08da6503ce47a4de60e88c9a6d731faa515779",
   "files": {
     "spec/animation.md": "2fcd9cd6442bd99f43e89476c2262491e2ace4998957c5bd9fd0a4042b3257e9",
     "spec/bit-values.json": "4d8b6ce2e7ed2ffb36bf5b6da988e61c5f3e1395020caafbe526be0a77e8a2d5",

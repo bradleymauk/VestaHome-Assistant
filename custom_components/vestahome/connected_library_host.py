@@ -4,6 +4,7 @@ import json
 from functools import partial
 
 from .connected_library_authority import ConnectedAuthority, ServerActor
+from .connected_library_product_reads import NOTE_LIBRARY_VERSION
 from .connected_library_wire import (
     BoardSettingsRequest,
     HistoryRequest,
@@ -254,7 +255,7 @@ class ConnectedLibraryHost:
             if type(result) is str and request.get("op") == "policy":
                 document = json.loads(result)
                 if callable(getattr(self.repository, "board_scope", None)):
-                    document["result"]["note_library_version"] = 1
+                    document["result"]["note_library_version"] = NOTE_LIBRARY_VERSION
                 if library.connected_rotations is not None:
                     document["result"]["rotation_execution"] = 1
                 if getattr(getattr(library, "refresh_changes", None), "enabled", False):

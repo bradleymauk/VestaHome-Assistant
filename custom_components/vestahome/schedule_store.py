@@ -20,14 +20,13 @@ from .domain.scheduling import (
     default_quiet,
     definition,
     demand_reservation,
-    elapsed_reason,
     instant,
     pause_active,
     quiet_policy,
-    recurrence_settlement,
     require_dispatchable,
     reserves_instant,
     retain_missed,
+    settle_occurrence,
     validate_timing,
     zone,
 )
@@ -1088,46 +1087,12 @@ class ScheduleStore:
             elif outcome == "busy":
                 entry.update(state="active", claim=None)
             else:
-                future, elapsed = recurrence_settlement(
-                    entry, now, delivered=outcome == "published"
-                )
-                for local in elapsed:
-                    if future is None and local == entry["local"]:
-                        continue
-                    reason = elapsed_reason(entry, local, outcome)
-                    value["entries"].append(
-                        {
-                            **entry,
-                            "id": str(uuid4()),
-                            "local": local,
-                            "state": "uncertain"
-                            if reason in ("delivery_uncertain", "interrupted")
-                            else "missed",
-                            "reason": reason,
-                            "repeat": "once",
-                            "claim": None,
-                            "revision": 1,
-                        }
-                    )
-                if future is not None:
-                    entry.update(
-                        local=future,
-                        state="active",
-                        reason="",
-                        claim=None,
-                        revision=entry["revision"] + 1,
-                    )
-                elif outcome == "published":
+                replacement, missed = settle_occurrence(entry, outcome, now)
+                if replacement is None:
                     value["entries"].remove(entry)
                 else:
-                    entry.update(
-                        state="uncertain"
-                        if outcome in ("delivery_uncertain", "interrupted")
-                        else "missed",
-                        reason=outcome,
-                        repeat="once",
-                        claim=None,
-                    )
+                    entry.update(replacement)
+                value["entries"].extend(missed)
                 retain_missed(value["entries"])
             value["generation"] += 1
 

@@ -121,7 +121,7 @@ test('Deleted multi-selection revalidates the pointed item/page without mutation
 
 test('Committed bulk purge never rereads purged payloads or offers retry after a refresh failure',()=>withDocument(async()=>{
   const {value}=fixture(),nodes=new Map();value.library.querySelector=selector=>{if(!nodes.has(selector))nodes.set(selector,{textContent:''});return nodes.get(selector);};value.undo=[{id:'original',revision:'2'},{id:'keep',revision:'1'}];value.client.get=()=>assert.fail('No read of a purged payload');value.categories=async()=>{throw {code:'library_unavailable'};};
-  await value.finishBulkPurge({affected:'2'},()=>{},{entries:[{id:'original'},{id:'second'}]});assert.deepEqual(value.undo,[{id:'keep',revision:'1'}]);assert.equal(nodes.get('[data-status]').textContent,'');assert.match(nodes.get('[data-error]').textContent,/Deletion committed/);assert.match(nodes.get('[data-error]').textContent,/do not repeat/);
+  await value.finishBulkRecovery({affected:'2'},()=>{},{entries:[{id:'original'},{id:'second'}]},false,'purge_selected');assert.deepEqual(value.undo,[{id:'keep',revision:'1'}]);assert.equal(nodes.get('[data-status]').textContent,'');assert.match(nodes.get('[data-error]').textContent,/Deletion committed/);assert.match(nodes.get('[data-error]').textContent,/do not repeat/);
 }));
 
 test('Committed bulk restore reports a refresh failure without submitting another mutation',()=>withDocument(async()=>{
@@ -135,7 +135,7 @@ test('Committed bulk restore reports a refresh failure without submitting anothe
 }));
 
 test('Lost bulk-purge reply reconciles the original count after its dialog/capture was closed',()=>withDocument(async()=>{
-  const {value}=fixture(),events=[];value.client.pending={descriptor:{command:'purge_selected',arguments:{identities:['original','second']}}};value.recordResult=()=>{};value.purge=node('dialog');value.bulkCapture=null;value.finishBulkPurge=async(result,_valid,capture)=>events.push([result.affected,capture]);
+  const {value}=fixture(),events=[];value.client.pending={descriptor:{command:'purge_selected',arguments:{identities:['original','second']}}};value.recordResult=()=>{};value.purge=node('dialog');value.bulkCapture=null;value.finishBulkRecovery=async(result,_valid,capture)=>events.push([result.affected,capture]);
   await value.confirmRecovered(value.library,{affected:'2',references:[]},()=>{});assert.deepEqual(events,[['2',{entries:[{id:'original'},{id:'second'}]}]]);
 }));
 

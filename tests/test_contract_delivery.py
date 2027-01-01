@@ -189,7 +189,7 @@ class ContractDeliveryTests(unittest.TestCase):
 
     def test_settings_source_is_authenticated_but_only_reviewed_literal_names_are_generated(self):
         lock = import_contracts.load_lock()
-        self.assertEqual(lock["revision"], "89da6a3d17518d85d80806f7a40a5a9e0e37631d")
+        self.assertEqual(lock["revision"], "fc08da6503ce47a4de60e88c9a6d731faa515779")
         contents = {
             path: (import_contracts.ROOT / "contracts" / path).read_bytes()
             for path in import_contracts.PATHS

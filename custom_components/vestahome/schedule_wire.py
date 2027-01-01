@@ -6,6 +6,8 @@ from functools import cached_property, partial
 
 from .domain.history import identity
 from .domain.scheduling import LIMIT, ScheduleError, local_time
+from .note_schedule_request import target_generation, target_operation
+from .publication_author import ASSISTANT_ACTOR
 from .schedule_schema import occurrence_kind
 from .schedule_store import encode, pairs
 
@@ -42,12 +44,46 @@ class NativeSchedulePayload:
         # Other operations on this socket have their own closed request shapes.
         if self.installation:
             return {"op": "list"}
-        return validate_request(self.value, native_original=True, allow_batch=True)
+        if self.target_journal is None:
+            return validate_request(self.value, native_original=True, allow_batch=True)
+        command = validate_request(
+            {key: value for key, value in self.value.items() if key != "product"},
+            allow_batch=True,
+            allow_original=True,
+        )
+        target_generation(command)
+        if command["op"] in ("quiet", "initialize"):
+            raise ScheduleError("invalid_schedule_request")
+        return command
 
-    async def installation_result(self, result, target):
-        if not self.installation:
-            return result
-        return encode(installation_page(json.loads(result), await target.schedules()))
+    async def execute(self, scheduler, target, timezone, admission, actor_id, worker):
+        """Run one admitted native command. Only its journal supplies the transaction."""
+        op = self.schedule["op"]
+        admission()
+        bound = self.target_journal is not None
+        apply = (
+            target_operation(target, self.schedule, timezone, admission, actor_id, scheduler)
+            if bound
+            else worker
+        )
+        if op == "publish_now":
+            result = await scheduler.manual(
+                self,
+                admission=admission,
+                publisher=ASSISTANT_ACTOR,
+                target_commit=apply if bound else None,
+            )
+        else:
+            result = await apply()
+            if bound:
+                result = encode(result)
+            elif self.installation:
+                admission()
+                result = encode(installation_page(json.loads(result), await target.schedules()))
+            elif op == "quiet":
+                scheduler.invalidate()
+        admission()
+        return result
 
 
 def installation_page(executor, target):
@@ -60,9 +96,11 @@ def installation_page(executor, target):
     return dict(installation=executor, target=target)
 
 
-def native_request(payload):
+def native_request(payload, *, target=False):
     if type(payload) is not NativeSchedulePayload:
         payload = NativeSchedulePayload(payload)
+    if target != (payload.target_journal is not None):
+        raise ScheduleError("invalid_schedule_request")
     return payload.schedule
 
 

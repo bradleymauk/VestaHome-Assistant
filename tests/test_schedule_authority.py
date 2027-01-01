@@ -25,7 +25,6 @@ from custom_components.vestahome.errors import LocalApiError
 from custom_components.vestahome.frontend_targets import shared_execution_required
 from custom_components.vestahome.library_database import LibraryStorageError
 from custom_components.vestahome.note_playground import NotePlayground
-from custom_components.vestahome.note_schedule_request import execute_note_schedule
 from custom_components.vestahome.publication_author import ASSISTANT_ACTOR
 from custom_components.vestahome.schedule_wire import NativeSchedulePayload, encode
 from tests import test_scheduling as schedules
@@ -66,7 +65,6 @@ class ScheduleAuthorityTests(unittest.IsolatedAsyncioTestCase):
             ASSISTANT_ACTOR=ASSISTANT_ACTOR,
             NativeSchedulePayload=NativeSchedulePayload,
             shared_execution_required=shared_execution_required,
-            execute_note_schedule=execute_note_schedule,
             encode=encode,
         )
         self.adapter = production_body(
@@ -309,8 +307,16 @@ class ScheduleAuthorityTests(unittest.IsolatedAsyncioTestCase):
                 sends, replies = [], []
 
                 async def manual(
-                    _payload, *, admission, publisher, entered=entered, release=release, sends=sends
+                    _payload,
+                    *,
+                    admission,
+                    publisher,
+                    target_commit,
+                    entered=entered,
+                    release=release,
+                    sends=sends,
                 ):
+                    self.assertIsNone(target_commit)
                     self.assertEqual(publisher, ASSISTANT_ACTOR)
                     entered.set()
                     await release.wait()

@@ -42,10 +42,14 @@ export function peerGenerationGap(policy,base){
   return BigInt(policy.generation)-BigInt(base);
 }
 
+function scopedDelta(delta,base,policy,note,fields){
+  return matchesPeerDelta(delta,base,policy)&&delta.product===(note?'Note':undefined)
+    &&(!fields||Object.keys(delta).length===fields+Number(note)&&Array.isArray(delta.entries)&&!delta.entries.length);
+}
+
 export function verifiedRotationPeerRows(delta,base,policy,{note=false}={}){
   const gap=peerGenerationGap(policy,base);
-  if(gap<1n||gap>128n||!matchesPeerDelta(delta,base,policy)||delta.product!==(note?'Note':undefined)
-    ||Object.keys(delta).length!==(note?10:9)||!Array.isArray(delta.entries)||delta.entries.length
+  if(gap<1n||gap>128n||!scopedDelta(delta,base,policy,note,9)
     ||!Array.isArray(delta.rotations)||!Array.isArray(delta.rotation_categories))return null;
   const {rotations,rotation_categories:categories}=delta;
   if(!rotations.length&&!categories.length||rotations.length+categories.length>32||categories.length>gap)return null;
@@ -58,9 +62,7 @@ export function verifiedRotationPeerRows(delta,base,policy,{note=false}={}){
 }
 
 export function verifiedBoardRenameRows(delta,base,policy,{note=false}={}){
-  if(!matchesPeerDelta(delta,base,policy)||delta.product!==(note?'Note':undefined)
-    ||Object.keys(delta).length!==(note?9:8)||!Array.isArray(delta.entries)||delta.entries.length
-    ||!Array.isArray(delta.board_renames))return null;
+  if(!scopedDelta(delta,base,policy,note,8)||!Array.isArray(delta.board_renames))return null;
   const gap=peerGenerationGap(policy,base);
   const rows=delta.board_renames;
   if(gap<1n||gap>128n||rows.length>32||rows.length>gap)return null;
@@ -74,9 +76,7 @@ export function verifiedBoardRenameRows(delta,base,policy,{note=false}={}){
 }
 
 export function verifiedBoardEditRows(delta,base,policy,{note=false}={}){
-  if(!matchesPeerDelta(delta,base,policy)||delta.product!==(note?'Note':undefined)
-    ||Object.keys(delta).length!==(note?10:9)||!Array.isArray(delta.entries)||delta.entries.length
-    ||!Array.isArray(delta.board_edits))return null;
+  if(!scopedDelta(delta,base,policy,note,9)||!Array.isArray(delta.board_edits))return null;
   const gap=peerGenerationGap(policy,base),rows=delta.board_edits;
   if(gap<1n||gap>128n||rows.length>32||rows.length>gap)return null;
   const seen=new Set(),positions=new Set();
@@ -106,11 +106,11 @@ function projectBoardRenameWindow(rows,renames){
 }
 
 export function verifiedMoveRows(delta,kind,base,policy,{note=false,withCounts=false}={}){
-  if(!matchesPeerDelta(delta,base,policy)||delta.board_renames!==undefined)return null;
+  if(!scopedDelta(delta,base,policy,note)||delta.board_renames!==undefined)return null;
   if(!Array.isArray(delta.entries)||kind==='rotations'&&delta.entries.length
     ||kind==='boards'&&delta.rotations!==undefined)return null;
   const compact=delta.moves;
-  if(delta.product!==(note?'Note':undefined)||(note||withCounts)&&!compact
+  if((note||withCounts)&&!compact
     ||(!note&&!withCounts||kind!=='boards')&&delta.active_counts!==undefined)return null;
   if(compact&&(compact.kind!==kind||delta.entries.length||delta.rotations!==undefined))return null;
   const rows=compact?compact.rows:kind==='boards'?delta.entries:delta.rotations??[];

@@ -3,6 +3,15 @@ import {selectionPicker} from './area-picker.js';
 import {draftBinding,reconcileEditorDrafts} from './reconnect-draft.js';
 import {noteBoardIdentity,validBoardName,VIRTUAL_NOTE_PLAYBACK_TARGET_ID,VIRTUAL_NOTE_STARTUP_ENTRY_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from './note-board-settings.js';
 
+// Preserve the roster entry. A preference or a picker value is never proof
+// of a portable publication binding or a Schedule store.
+export function boardRoute(board){
+  const entry=board?.entry_id,snapshot=entry===VIRTUAL_NOTE_WORKSPACE_TARGET_ID;
+  const playback=snapshot?VIRTUAL_NOTE_PLAYBACK_TARGET_ID:board?.shared_board;
+  return {entry,snapshot,playback,preference:snapshot?VIRTUAL_NOTE_STARTUP_ENTRY_ID:entry,
+    selection:board?.publication_mode==='direct'?entry:playback||entry};
+}
+
 // Native entries have one ordered roster. A snapshot-only target can only be
 // appended after its independent visibility proof, never by a capabilities row.
 export async function readBoardCapabilities(hass){
@@ -105,8 +114,7 @@ export function selectedWorkspaceTarget(workspace){
 
 // Both Playgrounds share a config entry. Bind presentation to the device identifier.
 function targetDevice(board,hass){
-  const target=board.entry_id===VIRTUAL_NOTE_PLAYBACK_TARGET_ID?VIRTUAL_NOTE_WORKSPACE_TARGET_ID:board.entry_id;
-  return Object.values(hass?.devices||{}).find(row=>row.identifiers?.some(([domain,id])=>domain==='vestahome'&&id===target));
+  return Object.values(hass?.devices||{}).find(row=>row.identifiers?.some(([domain,id])=>domain==='vestahome'&&id===board.entry_id));
 }
 export function boardDisplayName(board,hass){
   const device=targetDevice(board,hass);

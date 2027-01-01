@@ -1,4 +1,5 @@
 // HA-owned metadata only: never browser storage, board I/O or a sync protocol.
+import {boardRoute} from './board-identity.js';
 import {noteBoardIdentity,validBoardName,VIRTUAL_NOTE_WORKSPACE_TARGET_ID,VIRTUAL_NOTE_STARTUP_ENTRY_ID} from './note-board-settings.js';
 import {captureBrowserAuthority} from './record-read-scope.js';
 
@@ -81,10 +82,7 @@ export function boardManagementSnapshot(value){
   return Object.freeze({...value,boards,areas:Object.freeze(areas),recovery});
 }
 
-// Native registry identities and the virtual target use one Settings row model.
-// The workspace URN remains the device identity for labels, selection and links.
-export const boardSettingsId=board=>board.entry_id===VIRTUAL_NOTE_WORKSPACE_TARGET_ID
-  ?VIRTUAL_NOTE_STARTUP_ENTRY_ID:board.entry_id;
+export const boardSettingsId=board=>boardRoute(board).preference;
 
 const selectableStartup=(snapshot,target)=>target===null||snapshot.boards.some(board=>
   boardSettingsId(board)===target&&board.available&&board.visible!==false);

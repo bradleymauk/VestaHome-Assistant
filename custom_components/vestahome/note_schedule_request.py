@@ -1,14 +1,13 @@
-"""Target journal wire projection and native administrator command decoding."""
+"""Target journal wire projection and Current transaction adapter."""
 
 import hashlib
 from functools import partial
 
 from .domain.assistant_playground import VIRTUAL_NOTE_SCHEDULE_STORE_ID
 from .domain.scheduling import ScheduleError
-from .schedule_wire import MUTATIONS, target_journal_for, validate_request
 
 
-def _target_generation(command):
+def target_generation(command):
     generation = int(command.get("generation", "0"))
     store = command.get("store_id", VIRTUAL_NOTE_SCHEDULE_STORE_ID)
     if store != VIRTUAL_NOTE_SCHEDULE_STORE_ID or generation >= 2**53:
@@ -42,7 +41,7 @@ class TargetScheduleJournal:
         result = cls(host, access, request, admission)
         if result.owner is None or result.scheduler is None or result.scheduler.closed:
             raise ScheduleError("schedules_unavailable")
-        _target_generation(request.get("change", request))
+        target_generation(request.get("change", request))
         return result
 
     def check(self):
@@ -165,49 +164,25 @@ class TargetScheduleJournal:
         )
 
 
-async def execute_note_schedule(owner, request, timezone, admission, *, actor_id, scheduler):
-    """Decode a native target request. Connected requests use ConnectedScheduleHost."""
-    if type(request) is not dict or target_journal_for(request) is None:
-        raise ScheduleError("invalid_schedule_request")
-    command = validate_request(
-        {key: value for key, value in request.items() if key != "product"},
-        allow_batch=True,
-        allow_original=True,
-    )
-    op = command["op"]
-    generation = _target_generation(command)
-    if op == "quiet" or op not in ("list", "get", "original", *MUTATIONS):
-        raise ScheduleError("invalid_schedule_request")
+def target_operation(owner, command, timezone, admission, actor_id, scheduler):
+    """Bind native target evidence without issuing work before admission or reservation."""
+    if command["op"] == "list":
+        return owner.schedules
+    if command["op"] == "get":
+        return partial(owner.schedule_preview, int(command["generation"]), command["id"])
+    if type(actor_id) is not str or not actor_id:
+        raise ScheduleError("blocked")
+    actor = hashlib.sha256(actor_id.encode()).hexdigest()
+    if command["op"] == "original":
+        return partial(owner.schedule_original, actor, command["operation"])
 
-    request_id = command.get("operation", command.get("request_id"))
-
-    admission()
-    actor = None
-    if request_id is not None:
-        if type(actor_id) is not str or not actor_id:
-            raise ScheduleError("blocked")
-        actor = hashlib.sha256(actor_id.encode()).hexdigest()
-    if op == "list":
-        result = await owner.schedules()
-    elif op == "get":
-        result = await owner.schedule_preview(generation, command["id"])
-    elif op == "original":
-        result = await owner.schedule_original(actor, request_id)
-    else:
-
-        async def apply():
-            return await owner.mutate_schedule(
-                command,
-                scheduler.clock(),
-                timezone,
-                admission=admission,
-                operation=(actor, request_id),
-            )
-
-        result = (
-            await scheduler.publish_now(command, admission=admission, target_commit=apply)
-            if op == "publish_now"
-            else await apply()
+    async def mutate():
+        return await owner.mutate_schedule(
+            command,
+            scheduler.clock(),
+            timezone,
+            admission=admission,
+            operation=(actor, command["request_id"]),
         )
-    admission()
-    return result
+
+    return mutate

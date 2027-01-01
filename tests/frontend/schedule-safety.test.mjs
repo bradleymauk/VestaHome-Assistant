@@ -19,6 +19,24 @@ const message=()=>({version:1,rows:6,columns:22,bits:Array.from({length:6},()=>A
 const response=outcome=>({payload:JSON.stringify({state:'ready',store_id:identity,generation:'2',operation_id:requestId,publication_outcome:outcome,entries:[],quiet:{enabled:false,periods:Array.from({length:7},()=>({enabled:true,start:'20:30',end:'07:00'}))}})});
 const deferred=()=>{let resolve;return {promise:new Promise(yes=>resolve=yes),resolve};};
 
+for(const journal of ['installation','virtual-board'])test(journal+' shares the native request lease and rejects an in-place actor change',async()=>{
+  const held=deferred(),started=deferred(),requests=[];
+  const hass={connection:{},user:{id:'original',is_admin:true},callWS:async wire=>{
+    if(wire.action==='status')return {connected:false};
+    requests.push(JSON.parse(wire.payload));started.resolve();return held.promise;
+  }};
+  const client=new ScheduleClient(()=>hass,new Set());
+  const pending=client.list({journal});await started.promise;
+  assert.equal(client.busy,true);
+  await assert.rejects(client.request({op:'list'}),error=>error.code==='schedules_unavailable');
+  assert.equal(requests.length,1);
+  hass.user.id='replacement';
+  held.resolve(journal==='installation'?response('published'):{payload:JSON.stringify({
+    target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,revision:1,visible:true,entries:[]})});
+  await assert.rejects(pending);
+  assert.equal(client.admittedPages.size,0);assert.equal(client.busy,false);
+});
+
 test('A reviewed installation page cannot switch between native and shared writers or readers',async()=>{
   for(const connected of [true,false]){
     const sent=[],hass={connection:{},user:{id:'scope-change',is_admin:true},callWS:wire=>sent.push(wire)};

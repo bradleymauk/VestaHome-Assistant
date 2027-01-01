@@ -296,8 +296,6 @@ class ReviewRuntime:
             payload = NativeSchedulePayload(command["payload"])
             if payload.target_journal is not None or payload.installation:
                 from custom_components.vestahome.note_history_store import open_installed_note
-                from custom_components.vestahome.note_schedule_request import execute_note_schedule
-                from custom_components.vestahome.schedule_wire import encode
 
                 # Opening the installation-wide list also reads the embedded
                 # Playground journal. It shares the disposable publication store.
@@ -305,27 +303,20 @@ class ReviewRuntime:
                     raise ValueError("Only native Note schedule reads are available in review.")
                 if getattr(self.library, "note_playground", None) is None:
                     self.library.note_playground = await open_installed_note(self.service)
-            if payload.target_journal is not None:
-                page = await execute_note_schedule(
-                    self.library.note_playground,
-                    payload.value,
-                    "UTC",
-                    lambda: None,
-                    actor_id="synthetic-user",
-                    scheduler=self.scheduler,
-                )
-                return {"payload": encode(page)}
-            request = payload.schedule
-            if request["op"] == "publish_now":
-                result = await self.scheduler.manual(payload)
-            else:
-                result = await self.service.async_schedule_request(
+
+            async def installation_request():
+                return await self.service.async_schedule_request(
                     payload, "UTC", actor="synthetic-user"
                 )
-                if request["op"] == "quiet":
-                    self.scheduler.invalidate()
-                if payload.installation:
-                    result = await payload.installation_result(result, self.library.note_playground)
+
+            result = await payload.execute(
+                self.scheduler,
+                getattr(self.library, "note_playground", None),
+                "UTC",
+                lambda: None,
+                "synthetic-user",
+                installation_request,
+            )
             return {"payload": result}
         original = kind == "vestahome/current" and "operation" in command
         if kind == "vestahome/send" or original:

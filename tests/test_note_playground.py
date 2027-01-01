@@ -20,8 +20,7 @@ from custom_components.vestahome.domain.message import (
 )
 from custom_components.vestahome.domain.scheduling import ScheduleError, definition
 from custom_components.vestahome.note_playground import TARGET_ID, NotePlayground
-from custom_components.vestahome.note_schedule_request import execute_note_schedule
-from tests.schedule_due_fixture import review_due, target_change
+from tests.schedule_due_fixture import native_target, review_due, target_change
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 
 ACTOR = "a" * 64
@@ -341,7 +340,7 @@ class NotePlaygroundTests(unittest.IsolatedAsyncioTestCase):
         )
 
         async def call(payload, admission=lambda: None, *, user_id="admin"):
-            return await execute_note_schedule(
+            return await native_target(
                 note,
                 payload,
                 "UTC",

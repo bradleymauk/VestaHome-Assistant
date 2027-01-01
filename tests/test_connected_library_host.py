@@ -28,6 +28,7 @@ from custom_components.vestahome.library_installation import InstallationReposit
 from custom_components.vestahome.shared_settings_host import SharedSettingsHost
 from custom_components.vestahome.shared_settings_store import SharedSettingsStore
 from tests.catalog_fixture import catalog_installation
+from tests.schedule_due_fixture import native_target
 from tests.test_connected_library import ConnectedLibraryFixture, live
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 from tests.test_shared_settings import BOARDS, ZONES, initial, next_state
@@ -212,7 +213,6 @@ class ConnectedLibraryHostTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         from custom_components.vestahome.history_installation import HistoryInstallation
         from custom_components.vestahome.note_history_store import NoteHistoryStore
         from custom_components.vestahome.note_playground import NotePlayground
-        from custom_components.vestahome.note_schedule_request import execute_note_schedule
         from custom_components.vestahome.schedule_store import ScheduleStore
 
         history_path = self.directory / "paired-note-publication.sqlite3"
@@ -385,7 +385,7 @@ class ConnectedLibraryHostTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
             self.assertEqual((await request("schedules", "list"))["generation"], "1")
             with self.assertRaisesRegex(LibraryError, "stale_schedules"):
                 await request("schedule_get", "get", revision=0, id=row["id"])
-            browser_original = await execute_note_schedule(
+            browser_original = await native_target(
                 self.library.note_playground,
                 dict(
                     product="Note",

@@ -980,6 +980,8 @@ test('Alternate Rotation Current observes invalidations, hiding and late reads w
   const work=preview.select(()=>{});await new Promise(resolve=>setImmediate(resolve));
   invalidate('1');held.resolve(reply);await work;
   const observation=preview.observation;
+  assert.equal(preview.native().entry_id,VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
+  assert.equal(observation.bound.entry_id,VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
   assert.equal(preview.canSchedule(),false);
   latest.resolve({...reply,revision:2,visible:false});await observation.watch.drain();
   assert.equal(observation.visibleSnapshot,null);assert.equal(preview.canSchedule(),false);

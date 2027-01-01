@@ -294,6 +294,7 @@ test('A verified purge delta cannot replace a newer Deleted projection after its
   const categories={generation:'4',entries:[{id:'from',deleted_count:'1'}],counts:{deleted:'1',saved_deleted:'0'}};
   Object.assign(value,{view:'deleted',pageScope:scope,categoryPage:categories,deletedOriginalSnapshot:{generation:'4'},pageEntries:projection});
   value.client.pending={descriptor:{command:'purge_selected'},policy:{collection:'collection',policy_revision:'3'}};
+  value.library.querySelector=()=>({});
   const newer=[{...deleted,id:'other'}];
   value.client.ownedPolicy=async()=>{
     value.pageEntries=newer;
@@ -301,7 +302,7 @@ test('A verified purge delta cannot replace a newer Deleted projection after its
   };
   const delta={format:1,collection:'collection',policy_revision:'3',base_generation:'4',generation:'5',
     category_order:null,entries:[],removed:[[deleted.id,deleted.revision]]};
-  assert.equal(await value.applyBoardPurgeDelta({generation:'4',entries:[deleted]},{generation:'5',delta},()=>{}),false);
+  assert.equal(await value.applyBoardLifecycleDelta([deleted],'purge_selected',{status:'committed',affected:'1',references:[],generation:'5',delta},()=>{}),false);
   assert.equal(value.pageEntries,newer);assert.equal(value.pageScope,scope);assert.equal(value.categoryPage,categories);
 });
 

@@ -50,7 +50,7 @@ export async function bulkBoardFixture(count,{dropAt=0,action='delete',projectio
   const capture={command:action+'_selected',generation:'1',scope:{collection,policyRevision:'1',generation:'1'},filters:{category_id:category,trashed:action!=='delete',recent:true,...(action==='delete'?{users_only:true}:{})},entries:structuredClone(entries.slice(0,count))};
   const api={client,library,purge,bulkSequence:null,async mutation(command,args,valid,options){const result=await client.mutate(command,args,options);valid();return result;},
     async finishBulkDeletion(result,valid,part){valid();for(const row of part.entries)visible.delete(row.id);settled.push({result,part});},
-    async finishBulkRecovery(...args){return this.finishBulkDeletion(...args);},async finishBulkPurge(...args){return this.finishBulkDeletion(...args);}};
+    async finishBulkRecovery(...args){return this.finishBulkDeletion(...args);}};
   const recovery=new LibraryRecovery(api);client.confirmOwnedChange=async descriptor=>api.bulkSequence?.confirms(descriptor)===true;
   // A projection-boundary sink, not a substitute for production delta tests.
   if(projection){

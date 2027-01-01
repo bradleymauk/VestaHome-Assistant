@@ -31,8 +31,7 @@ export class LibraryRecovery {
   finishBoardBatch(command,result,check,capture,recovered){
     const api=this.api;
     if(command==='delete_selected')return api.finishBulkDeletion(result,check,capture,recovered);
-    if(command==='restore_selected')return api.finishBulkRecovery(result,check,capture,recovered);
-    return api.finishBulkPurge(result,check,capture,recovered);
+    return api.finishBulkRecovery(result,check,capture,recovered,command);
   }
   async executeOwnedBulk(capture,valid,reviewed=capture.command!=='restore_selected'){
     const api=this.api,command=capture.command;
@@ -148,7 +147,7 @@ export class LibraryRecovery {
       :'Deletion committed, but the display refresh could not finish. Refresh Library; do not repeat the deletion.';
     this.api.clearSelection();
     try{
-      if(!capture||!await this.api.applySavedBoardDeleteDelta?.(capture,result,valid)){
+      if(!capture?.generation||!await this.api.applyBoardLifecycleDelta?.(capture.entries,'delete_selected',result,valid,false,capture.generation)){
         const deleteContinuation=!recovered&&capture?.scope&&progress?.completed<progress?.total
           ?{scope:{...capture.scope,generation:result.generation},filters:capture.filters}
           :null;
@@ -164,11 +163,6 @@ export class LibraryRecovery {
   }
   restoreBulkSelection() {
     return this.submitBulkSelection('restore_selected');
-  }
-  async finishBulkRecovery(result,valid,capture=null,recovered=false) {
-    q(this.api.library,'[data-status]').textContent='';
-    try{if(!capture||!await this.api.applyBoardLifecycleDelta?.(capture.entries,'restore_selected',result,valid)){await this.api.categories(this.api.library,null,valid);await this.api.items(null,valid,0,{reason:recovered?'receipt-recovery':'mutation-fallback'});}}
-    catch{valid();q(this.api.library,'[data-error]').textContent='Restore committed, but the display refresh could not finish. Refresh Library; do not repeat the restore.';return false;}
   }
   purgeBulkSelection() {
     return this.submitBulkSelection('purge_selected');
@@ -187,14 +181,15 @@ export class LibraryRecovery {
       this.api.purge.close();
     });
   }
-  async finishBulkPurge(result,valid,capture=null,recovered=false) {
-    if(capture){const purged=new Set(capture.entries.map(entry=>entry.id));this.api.undo=(this.api.undo||[]).filter(entry=>!purged.has(entry.id));}
+  async finishBulkRecovery(result,valid,capture=null,recovered=false,command='restore_selected') {
+    const purge=command==='purge_selected';
+    if(purge&&capture){const purged=new Set(capture.entries.map(entry=>entry.id));this.api.undo=(this.api.undo||[]).filter(entry=>!purged.has(entry.id));}
     q(this.api.library,'[data-status]').textContent='';
     try{
-      if(result.delta&&capture&&await this.api.applyBoardPurgeDelta?.(capture,result,valid))return;
+      if(capture?.generation&&await this.api.applyBoardLifecycleDelta?.(capture.entries,command,result,valid,false,capture.generation))return;
       await this.api.categories(this.api.library,null,valid);await this.api.items(null,valid,0,{reason:recovered?'receipt-recovery':'mutation-fallback'});
     }
-    catch{valid();q(this.api.library,'[data-error]').textContent='Deletion committed, but the display refresh could not finish. Refresh Library; do not repeat the deletion.';return false;}
+    catch{valid();q(this.api.library,'[data-error]').textContent=(purge?'Deletion':'Restore')+' committed, but the display refresh could not finish. Refresh Library; do not repeat the '+(purge?'deletion':'restore')+'.';return false;}
   }
   undoDelete() {return this.api.run(this.api.library,async valid=>{
     const deleted=this.api.undo.at(-1);if(!deleted)return;

@@ -276,9 +276,7 @@ class NotePlayground:
         revision = int(command["generation"])
         parent = max(1, revision)
         confirmed = command.get("confirmed", command.get("confirm", False))
-        if action in ("resume", "retime", "publish_now") and command["revision"] != parent:
-            raise ScheduleError("stale_schedules")
-        if any(item["revision"] != parent for item in command.get("entries", ())):
+        if action == "publish_now" and command["revision"] != parent:
             raise ScheduleError("stale_schedules")
         snapshot = snapshot or self._schedule_snapshot
         async with self._lock:

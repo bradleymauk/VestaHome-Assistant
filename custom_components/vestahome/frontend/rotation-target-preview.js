@@ -1,14 +1,9 @@
 import {ROTATION_LABELS} from './board-labels.js';
 import {measureLibraryWork} from './library-timing.js';
 import {libraryError} from './library-client.js';
-import {installBoardTargetPicker,readBoardCapabilities,resolveRosterTarget,selectedWorkspaceTarget,workspaceTargets} from './board-identity.js';
+import {boardRoute,installBoardTargetPicker,readBoardCapabilities,resolveRosterTarget,selectedWorkspaceTarget,workspaceTargets} from './board-identity.js';
 import {friendlyDateTime} from './date-display.js';
-import {VIRTUAL_NOTE_PLAYBACK_TARGET_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from './note-board-settings.js';
 import {schedulePublicationPending,BoardSession,BoardObservation,captureCurrentAdmission} from './session.js';
-
-// Only the snapshot Playground uses a different ID on the playback wire.
-const playbackBoard=row=>row?.entry_id===VIRTUAL_NOTE_WORKSPACE_TARGET_ID?{...row,entry_id:VIRTUAL_NOTE_PLAYBACK_TARGET_ID}:row;
-const snapshotTarget=row=>row?.entry_id===VIRTUAL_NOTE_PLAYBACK_TARGET_ID;
 
 // A Rotation borrows an exact matching workspace stream. An alternate
 // target observation belongs to the Rotation and never changes the editor.
@@ -18,15 +13,14 @@ export class RotationTargetPreview{
     const frame=document.createElement('span');frame.className='rotation-live-container';this.preview=document.createElement('span');this.preview.className='board rotation-live-preview';this.dot=document.createElement('span');this.dot.className='rotation-connectivity';this.dot.setAttribute('role','img');frame.append(this.preview,this.dot);this.identity=document.createElement('span');this.identity.className='rotation-target-identity text-primary';this.bit=document.createElement('span');this.bit.className='history-initial rotation-target-bit';this.name=document.createElement('span');this.identity.append(this.bit,this.name);this.status=document.createElement('span');this.status.className='rotation-target-status text-secondary';this.status.setAttribute('role','status');
     this.identity.hidden=true;label.insertBefore(frame,editor.target);label.insertBefore(this.identity,editor.target);label.append(this.status);
   }
-  key(board){return board.publication_mode==='direct'?board.entry_id:board.shared_board||board.entry_id;}
+  key(board){return boardRoute(board).selection;}
   choicesKey(rows){return JSON.stringify(rows.map(row=>[row.entry_id,row.shared_board,row.name,row.virtual,row.appearance,row.area_id,row.publication_mode]));}
   choices(){
     const {editor}=this,workspace=editor.owner.workspace;
     const product=editor.product??'Flagship';
     const direct=editor.directRotation;
-    const rows=workspaceTargets(workspace).filter(row=>(row.product??'Flagship')===product
+    return workspaceTargets(workspace).filter(row=>(row.product??'Flagship')===product
       &&(direct?!row.virtual&&row.publication_mode==='direct':row.publication_mode!=='direct'));
-    return rows.map(playbackBoard);
   }
   native(){
     const target=this.editor.target;
@@ -35,7 +29,7 @@ export class RotationTargetPreview{
     return resolveRosterTarget(this.choices(),entry||target.value,null,entry?undefined:row=>this.key(row))??null;
   }
   populate(selected=''){
-    const editor=this.editor,active=playbackBoard(selectedWorkspaceTarget(editor.owner.workspace));
+    const editor=this.editor,active=selectedWorkspaceTarget(editor.owner.workspace);
     const rows=this.choices();
     this.optionsKey=this.choicesKey(rows);
     const initial=selected===''&&active?this.key(active):selected;
@@ -107,14 +101,14 @@ export class RotationTargetPreview{
       editor.syncObservation();
     };
     const observation=this.observation=new BoardObservation(workspace,{current,changed,session:new BoardSession(changed)});
-    observation.bind(snapshotTarget(board)?{...board,entry_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID}:board);
+    observation.bind(board);
     await observation.connect();
     if(this.observation===observation&&!current())this.retireObservation();
     check();
   }
   usesEditorPreview(board){
-    const workspace=this.editor.owner.workspace,active=playbackBoard(selectedWorkspaceTarget(workspace));
-    return Boolean(board&&board.entry_id===active?.entry_id&&(snapshotTarget(board)||board.entry_id===workspace.session?.entryId));
+    const workspace=this.editor.owner.workspace,active=selectedWorkspaceTarget(workspace);
+    return Boolean(board&&board.entry_id===active?.entry_id&&(boardRoute(board).snapshot||board.entry_id===workspace.session?.entryId));
   }
   get connected(){
     const workspace=this.editor.owner.workspace;
@@ -156,7 +150,7 @@ export class RotationTargetPreview{
   observationFor(target){
     if(!target)return null;
     if(this.usesEditorPreview(target))return this.editor.owner.workspace.selectedBoard;
-    return this.observation?.current()&&playbackBoard(this.observation.bound)?.entry_id===target.entry_id?this.observation:null;
+    return this.observation?.current()&&this.observation.bound?.entry_id===target.entry_id?this.observation:null;
   }
   observationSession(target){return this.observationFor(target)?.stream;}
   directObservation(target){
@@ -180,7 +174,7 @@ export class RotationTargetPreview{
     if(this.observation&&!this.observation.current())this.retireObservation();
     const editor=this.editor,board=this.native(),source=this.observationFor(board);
     editor.target.syncSelectionPicker?.();
-    if(board)this.nativeEntry=snapshotTarget(board)?null:board.entry_id;
+    if(board)this.nativeEntry=boardRoute(board).snapshot?null:board.entry_id;
     else if(!this.selecting)this.repairTarget();
     const status=this.connected&&source?.status,frame=status&&source.currentFrame;
     this.present(board,source?.stream,frame?status:null,frame);

@@ -22,7 +22,7 @@ function fixture(product){
     const metadata=trashed=>({id:id(trashed?6:5),name:trashed?'Prior':'Kept',category_id:id(4),revision:'1',can_edit:true,private:false,trashed,
       created_utc:'2026-11-03T10:00:00Z',deleted_utc:trashed?'2026-11-04T12:00:00Z':null});
     switch(request.op){
-      case 'policy':return reply({collection:id(1),generation:state.receipt?.generation??'1',policy_revision:state.revision,group:null,role:null,aliases:{},note_library_version:1});
+      case 'policy':return reply({collection:id(1),generation:state.receipt?.generation??'1',policy_revision:state.revision,group:null,role:null,aliases:{},note_library_version:state.disabled?0:1});
       case 'prepare':return reply({token,confirmation_required:false});
       case 'direct':case 'execute':throw libraryError('library_unavailable');
       case 'reconcile_direct':case 'reconcile':
@@ -49,7 +49,7 @@ function fixture(product){
     }
   }};
   const load=async()=>{
-    const client=new LibraryClient(new Set(['Blank']),product==='Note'?'Note':null);
+    const client=LibraryClient.roster(new Set(['Blank'])).get(product);
     client.connect(hass);client.owned=client.catalog=true;await client.ownedPolicy();
     return client;
   };
@@ -107,8 +107,14 @@ for(const product of ['Flagship','Note']){
   });
 }
 
-test('shared Board folder review includes peer membership and exact frames after reload',async()=>{
-  const {calls,loseReply}=fixture('Flagship'),client=await loseReply('rename_category');
+for(const product of ['Flagship','Note'])test(product+' shared Board folder review includes peer membership and exact frames after reload',async()=>{
+  const {state,calls,loseReply}=fixture(product),client=await loseReply('rename_category');
+  const original=client.pending;
+  state.disabled=true;
+  await assert.rejects(client.ownedWriter.reviewAndRecoverOriginal({confirm:()=>assert.fail('incomplete roster')}),{code:'invalid_library_response'});
+  assert.equal(client.pending,original);
+  assert.equal(calls('categories').length,0);
+  state.disabled=false;
   const result=await client.ownedWriter.reviewAndRecoverOriginal({confirm:review=>{
     assert.deepEqual(review.items.map(row=>[row.product,row.categoryName,row.message.rows]),[['Flagship','Family',6],['Note','Family',3]]);
     return true;

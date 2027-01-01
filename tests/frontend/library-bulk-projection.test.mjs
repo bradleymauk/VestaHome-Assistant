@@ -27,7 +27,7 @@ test('One missing delete delta rebuilds the verified Saved projection for the re
     });
     panel.categoryPage=await panel.readCatalogCategories();
     Object.defineProperties(f.api,{pageEntries:{get:()=>panel.pageEntries},pageScope:{get:()=>panel.pageScope}});
-    Object.assign(f.api,{clearSelection:noop,applySavedBoardDeleteDelta:panel.applySavedBoardDeleteDelta.bind(panel),
+    Object.assign(f.api,{clearSelection:noop,applyBoardLifecycleDelta:panel.applyBoardLifecycleDelta.bind(panel),
       finishBulkDeletion:(...args)=>LibraryRecovery.prototype.finishBulkDeletion.call(f.recovery,...args),
       items:(cursor,valid,offset,options)=>{
         refreshes.push(f.state.executes);
@@ -41,7 +41,8 @@ test('One missing delete delta rebuilds the verified Saved projection for the re
     measurements[useContinuation]={pages:f.state.frames.filter(row=>row.op==='items').length,
       policy:f.state.frames.filter(row=>row.op==='policy').length};
   }
-  assert.deepEqual(measurements,{false:{pages:9,policy:20},true:{pages:3,policy:15}});
+  // A receipt that cannot project the visible window falls back before the closing policy read.
+  assert.deepEqual(measurements,{false:{pages:9,policy:18},true:{pages:3,policy:15}});
 });
 
 for(const count of [64,128,200])for(const action of ['delete','restore','purge'])test(`${count} ${action}: admitted projection replaces repeated metadata scans`,async()=>{

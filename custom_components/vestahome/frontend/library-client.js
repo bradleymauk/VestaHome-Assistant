@@ -337,11 +337,25 @@ export function ownedLibraryRead(request){
   throw libraryError('owned_read_only');
 }
 
+// Product identity is explicit inside the client. Only the v2 wire omits
+// the base scope. Each enabled product retains its own cursors and originals.
+const libraryProducts=new Map([
+  ['Flagship',{wire:Object.freeze({}),enabled:()=>true}],
+  ['Note',{wire:Object.freeze({product:'Note'}),enabled:policy=>policy.note_library_version===1}],
+]);
+
 export class LibraryClient {
+  static roster(values){
+    return new Map([...libraryProducts.keys()].map(product=>[product,new LibraryClient(values,product)]));
+  }
   #policyRequest=0;
   #authority=captureBrowserAuthority(null);
   #acceptedPolicy=null;
-  constructor(values,product=null) {this.values=values;this.product=product;this.hass=null;this.generation=0;this.busy=false;this.originals=new BrowserOriginals();this.catalog=false;this.owned=false;this.reads=new Map();this.readEpoch=0;this.cancelReads();this.ownedWriter=new OwnedLibraryWriter(this,libraryError,code=>ROLLED_BACK.has(code));}
+  constructor(values,product='Flagship') {
+    this.product=product??'Flagship';
+    require(libraryProducts.has(this.product));
+    this.values=values;this.hass=null;this.generation=0;this.busy=false;this.originals=new BrowserOriginals();this.catalog=false;this.owned=false;this.reads=new Map();this.readEpoch=0;this.cancelReads();this.ownedWriter=new OwnedLibraryWriter(this,libraryError,code=>ROLLED_BACK.has(code));}
+  get wireScope(){return libraryProducts.get(this.product).wire;}
   get originalOwner(){return this.originalCollection?JSON.stringify([this.actor,this.originalCollection]):this.actor;}
   get mutableCatalog(){return this.catalog&&this.product!=='Note';}
   get pending(){return this.originals.read(this.originalOwner);}
@@ -427,8 +441,8 @@ export class LibraryClient {
   }
   status(retry=false) {return this.transport(retry?'retry':'status');}
   rotationProduct(payload){
-    return this.product==='Note'&&(payload?.op==='rotation_publish_prepare'||READ_OPERATIONS.has(payload?.op)&&payload.op.startsWith('rotation_')&&!payload.op.startsWith('rotation_publish_'))
-      ?{...payload,product:'Note'}:payload;
+    return this.wireScope.product&&(payload?.op==='rotation_publish_prepare'||READ_OPERATIONS.has(payload?.op)&&payload.op.startsWith('rotation_')&&!payload.op.startsWith('rotation_publish_'))
+      ?{...payload,...this.wireScope}:payload;
   }
   async readRequest(payload,check=null,{preview=false}={}){
     let request,captured;
@@ -551,7 +565,7 @@ export class LibraryClient {
     const {collection,policy_revision,generation}=policy;
     try{
       const reply=await this.readRequest({version:2,op:'library_peer_delta',collection,policy_revision,
-        generation,base_generation:base,compact_moves:true,...(note?{product:'Note'}:{}),
+        generation,base_generation:base,compact_moves:true,...this.wireScope,
         ...(edits?{board_metadata:true,users_only:usersOnly??note}:typeof usersOnly==='boolean'&&withCounts?{users_only:usersOnly}:{})},check);
       check();
       if(renames&&Object.hasOwn(reply?.delta??{},'board_renames')){
@@ -582,7 +596,7 @@ export class LibraryClient {
     const {collection,policy_revision,generation}=policy;
     try{
       const reply=await this.readRequest({version:2,op:'library_peer_delta',collection,policy_revision,
-        generation,base_generation:base,compact_moves:true,rotation_metadata:true,...(note?{product:'Note'}:{})},check);
+        generation,base_generation:base,compact_moves:true,rotation_metadata:true,...this.wireScope},check);
       check();
       const delta=verifiedRotationPeerRows(reply?.delta,base,policy,{note});
       if(!delta)return null;
@@ -634,13 +648,13 @@ export class LibraryClient {
     if(options.users_only!==undefined&&(!note&&!this.catalog||typeof options.users_only!=='boolean'))throw libraryError('invalid_library_request');
     if(note&&!usersOnly&&(options.recent||options.trashed))throw libraryError('invalid_library_request');
     if(options.include_details!==undefined&&(typeof options.include_details!=='boolean'||!items||options.include_details&&this.catalog&&!usersOnly&&options.trashed!==true))throw libraryError('invalid_library_request');
-    const request={...options,op,users_only:usersOnly,...(note?{product:this.product}:{})};
+    const request={...options,op,users_only:usersOnly,...this.wireScope};
     if(options.cursor)delete request.include_categories;
     if(options.recent)request.include_details=true;
     // Only the restricted projection carries privacy on the permission read.
     if(note&&items&&(options.recent||!usersOnly&&limit>1))request.include_permissions=true;
     const page=await this.readRequest(request,check);
-    if(page?.product===(this.product??'Flagship')&&page.status==='stale'&&Object.keys(page).length===2)throw libraryError('stale_page');
+    if(page?.product===this.product&&page.status==='stale'&&Object.keys(page).length===2)throw libraryError('stale_page');
     // The wire adapters differ in how they encode the catalog and permissions.
     // All rows, including embedded rails, must pass the same admission before use.
     validateBoardPage(page,items,request,scope,limit);
@@ -696,7 +710,7 @@ export class LibraryClient {
     return reply.entries.map((wire,index)=>{
       if(metadataOnly)return this.validateBoardMetadata(wire,expected[index]);
       let row;
-      try{row={...wire,message:unpackBoardDetailFrame(wire.message,this.product??'Flagship')};}
+      try{row={...wire,message:unpackBoardDetailFrame(wire.message,this.product)};}
       catch{throw libraryError('invalid_library_response');}
       if(row.is_original===true)this.validateOriginal(row);
       else this.validateItem(row);
@@ -718,18 +732,14 @@ export class LibraryClient {
       if(bytes>32*1024*1024||performance.now()>deadline)throw libraryError('library_review_limit');
       return value;
     };
-    const clients=[this],shared=scope.endsWith('Categories');
-    if(shared){
-      // Never borrow the peer's selection, cached rail or pending write.
-      require(policy.note_library_version===1);
-      const peer=new LibraryClient(this.values,this.product==='Note'?null:'Note');
-      peer.connect(this.hass);peer.owned=peer.catalog=true;
-      clients.push(peer);
-    }
-    const items=[],rotations=[];
+    const shared=scope.endsWith('Categories'),items=[],rotations=[];
+    // An incomplete review cannot authorize acknowledgment. Never borrow
+    // another open client's selection, cached rail or pending write.
+    if(shared)for(const profile of libraryProducts.values())require(profile.enabled(policy));
     let categories;
-    for(const client of clients){
-      const product=client.product??'Flagship';
+    for(const product of shared?libraryProducts.keys():[this.product]){
+      const client=product===this.product?this:new LibraryClient(this.values,product);
+      if(client!==this){client.connect(this.hass);client.owned=client.catalog=true;}
       let folders;
       if(scope.startsWith('rotation')){
         const review=await readRotationReview(client,check,policy,read);
@@ -768,7 +778,7 @@ export class LibraryClient {
     const labels=new Map(categories.map(row=>[row.id,row.name]));
     if(withMembership)require(labels.size>0);
     require(count(totals?.active)&&count(totals?.deleted));
-    const items=[],identities=new Set(),limit=64,product=this.product??'Flagship';
+    const items=[],identities=new Set(),limit=64,product=this.product;
     for(const trashed of [false,true]){
       let cursor=null,remaining=BigInt(trashed?totals.deleted:totals.active);
       do{
@@ -805,7 +815,7 @@ export class LibraryClient {
     return this.scopeRotationBlank(value,policy);
   }
   scopeRotationBlank(value,policy){
-    const product=this.product??'Flagship';
+    const product=this.product;
     try{validateRotationBlank(value,product);}catch{throw libraryError('invalid_library_response');}
     require(value.generation===policy.generation&&count(policy.policy_revision));
     // Keep the six-field wire result immutable. Bind the verified frame to the
@@ -814,7 +824,7 @@ export class LibraryClient {
   }
   validateBoardMetadata(row,expected){
     identity(row);
-    const product=this.product??'Flagship';
+    const product=this.product;
     require(row.id===expected.id&&typeof row.is_original==='boolean'&&
       (expected.is_original===undefined||row.is_original===expected.is_original)&&
       row.device_type===product&&name(row.name)&&id(row.category_id)&&
@@ -858,12 +868,12 @@ export class LibraryClient {
   }
   validateOriginal(value) {
     identity(value);require(name(value.name)&&value.is_original===true&&id(value.category_id)
-      &&value.device_type===(this.product??'Flagship')&&(this.product!=='Note'||value.id===ROTATION_COLOR_FIELD_ID)
+      &&value.device_type===this.product&&(this.product!=='Note'||value.id===ROTATION_COLOR_FIELD_ID)
       &&typeof value.hidden==='boolean'&&typeof value.purged==='boolean'&&(!value.purged||value.hidden)
       &&(value.replacement_id===null||id(value.replacement_id)));this.validateMessage(value.message);
     if(['colors','color','color_pattern'].some(key=>Object.hasOwn(value,key))){require(Array.isArray(value.colors)&&(value.colors.length===0||value.colors.length===8)&&value.colors.every((color,index)=>color===CATALOG_COLORS[index])&&typeof value.color_pattern==='boolean'&&(!value.color_pattern||value.colors.length===8)&&(value.colors.length?value.colors.includes(value.color):value.color===null));}
   }
-  validateMessage(value) {try{validateMessage(value,this.values,this.product??'Flagship');}catch{throw libraryError('invalid_library_response');}}
+  validateMessage(value) {try{validateMessage(value,this.values,this.product);}catch{throw libraryError('invalid_library_response');}}
   validateReview(value) {
     require(object(value)&&id(value.original_id)&&count(value.catalog_revision,true)&&count(value.overlay_revision,true)&&count(value.generation)&&(value.linked_id===null||id(value.linked_id))&&(value.linked_revision===null||count(value.linked_revision,true))&&((value.linked_id===null)===(value.linked_revision===null))&&(value.target_id===null||id(value.target_id))&&(value.target_id===null||value.target_id===value.linked_id));this.validateMessage(value.message);
   }
@@ -877,8 +887,8 @@ export class LibraryClient {
     identity(value);require(name(value.name));
     if(category)return;
     controllerOwnership(value.ownership);
-    require((this.catalog||this.product?value.is_original===false:value.is_original===undefined)
-      &&id(value.category_id)&&typeof value.trashed==='boolean'&&value.device_type===(this.product??'Flagship')
+    require((this.catalog||this.wireScope.product?value.is_original===false:value.is_original===undefined)
+      &&id(value.category_id)&&typeof value.trashed==='boolean'&&value.device_type===this.product
       &&typeof value.captured_utc==='string'&&(value.deleted_utc===null||typeof value.deleted_utc==='string'));
     this.validateMessage(value.message);
   }

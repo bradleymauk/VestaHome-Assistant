@@ -1,7 +1,5 @@
 """Typed virtual Note occurrences and their wall-clock policy."""
 
-from uuid import uuid4
-
 from .assistant_playground import VIRTUAL_NOTE_PLAYBACK_TARGET_ID
 from .connected_scheduling import (
     validate_approval_fingerprint,
@@ -15,10 +13,9 @@ from .scheduling import (
     LIMIT,
     REPEAT,
     ScheduleError,
-    elapsed_reason,
     local_time,
-    recurrence_settlement,
     retain_missed,
+    settle_occurrence,
     validate_schedule_saver,
     zone,
 )
@@ -120,31 +117,12 @@ def settle(rows, frame, now, due):
         if delivered:
             frame = board_frame(row)
             published.append((row, frame))
-        if row["repeat"] == "once":
-            if not delivered:
-                changed.append(row | {"state": "missed", "series": None, "reason": miss})
-            continue
-        upcoming, elapsed = recurrence_settlement(row, now, delivered=delivered)
-        if upcoming is not None:
-            changed.append(row | {"local": upcoming})
-        changed.extend(_missed_occurrences(row, miss or "published", elapsed))
+        replacement, missed = settle_occurrence(row, miss or "published", now)
+        if replacement is not None:
+            changed.append(replacement)
+        changed.extend(missed)
     retain_missed(changed)
     return frame, sorted(changed, key=lambda item: (item["local"], item["id"])), published
-
-
-def _missed_occurrences(row, outcome, elapsed):
-    return [
-        row
-        | {
-            "id": str(uuid4()),
-            "local": local,
-            "repeat": "once",
-            "state": "missed",
-            "series": row["id"],
-            "reason": elapsed_reason(row, local, outcome),
-        }
-        for local in elapsed
-    ]
 
 
 def validate_receipts(receipts, revision):

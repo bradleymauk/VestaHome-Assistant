@@ -1,9 +1,7 @@
-import {BoardSettingsClient} from './board-settings-client.js';
+import {BoardSettingsClient,boardSettingsId} from './board-settings-client.js';
 import {UI_LABELS} from './board-labels.js';
 import {dialogChrome} from './dialog-chrome.js';
 import {selectedWorkspaceTarget} from './board-identity.js';
-import {VIRTUAL_NOTE_STARTUP_ENTRY_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from './note-board-settings.js';
-
 // Startup preference only: no board selection, draft, native edit or publication.
 export class LiveBoardFavorite {
   constructor(workspace){
@@ -14,10 +12,7 @@ export class LiveBoardFavorite {
     this.button.onclick=()=>this.needsReview?this.showFailure():this.save();
     this.sync();
   }
-  get targetId(){
-    const entry=this.workspace.entryId;
-    return entry===VIRTUAL_NOTE_WORKSPACE_TARGET_ID?VIRTUAL_NOTE_STARTUP_ENTRY_ID:entry;
-  }
+  get targetId(){return boardSettingsId(selectedWorkspaceTarget(this.workspace));}
   sync(){
     const workspace=this.workspace;
     const target=this.targetId,favorite=Boolean(target)&&workspace.capabilities?.preferred_entry_id===target;
@@ -25,8 +20,7 @@ export class LiveBoardFavorite {
     this.button.title=UI_LABELS.StartupBoard;
     this.button.setAttribute('aria-label',this.button.title);
     this.button.setAttribute('aria-pressed',String(favorite));
-    const available=selectedWorkspaceTarget(workspace);
-    this.button.disabled=this.busy||workspace.isConnected===false||workspace.hass?.connection?.connected===false||workspace.hass?.user?.is_admin!==true||!available;
+    this.button.disabled=this.busy||workspace.isConnected===false||workspace.hass?.connection?.connected===false||workspace.hass?.user?.is_admin!==true||!target;
     if(this.dialog?.open&&!this.needsReview)this.dialog.close();
   }
   get needsReview(){

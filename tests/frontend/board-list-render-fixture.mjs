@@ -39,7 +39,7 @@ export async function boardListFixture(document,{size=32,view='saved'}={}){
       }},()=>{}),true);
     }else{
       value.itemNext={collection_id:'collection',generation:base,identity:rows.at(-1).id};
-      assert.equal(await value.applySavedBoardDeleteDelta({generation:base,entries:selected},{status:'committed',generation,affected:String(count),references:[],delta:{
+      assert.equal(await value.applyBoardLifecycleDelta(selected,'delete_selected',{status:'committed',generation,affected:String(count),references:[],delta:{
         format:1,...value.pageScope.authority,base_generation:base,generation,category_order:null,
         entries:selected.map((row,position)=>({id:row.id,revision:'2',position,deleted_utc:'2026-11-19T13:00:00Z'})),
       }},()=>{}),true);

@@ -14,6 +14,17 @@ from .domain.message import NoteMessage
 from .library_metadata_pages import collection_head
 from .library_pages import PAGE_SIZE, board_page_scope
 
+# The base product has no wire discriminator. Additional scopes must be
+# advertised by the admitted policy before the selector can request them.
+NOTE_LIBRARY_VERSION = 1
+
+
+def library_products(policy):
+    yield "Flagship", {}
+    if policy.get("note_library_version") == NOTE_LIBRARY_VERSION:
+        yield "Note", {"product": "Note"}
+
+
 MUTATIONS = {
     command: wire.MUTATIONS[command]
     for command in ("create", "overwrite", *wire.BOARD_DELTA_COMMANDS, "reorder_items")

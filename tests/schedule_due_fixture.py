@@ -1,6 +1,19 @@
 """Drive the production coordinator at a fixed instant without starting device slots."""
 
+import json
+
 from custom_components.vestahome.schedule_due import coordinate_due
+from custom_components.vestahome.schedule_wire import NativeSchedulePayload
+
+
+async def native_target(owner, request, timezone, admission, *, actor_id, scheduler):
+    async def unexpected_worker():
+        raise AssertionError("Target request crossed into the installation journal")
+
+    payload = NativeSchedulePayload(json.dumps(request))
+    return json.loads(
+        await payload.execute(scheduler, owner, timezone, admission, actor_id, unexpected_worker)
+    )
 
 
 async def review_due(frame, observed, *, entries=(), started=None, clock=None, review_owned=None):

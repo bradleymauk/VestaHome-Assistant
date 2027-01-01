@@ -893,10 +893,16 @@ class ScheduleRuntime:
         finally:
             self._reserved.remove(key)
 
-    async def manual(self, payload, *, admission=None, publisher=None):
-        state, receipt = await self.publish_now(
-            native_request(payload), admission=admission, publisher=publisher
+    async def manual(self, payload, *, admission=None, publisher=None, target_commit=None):
+        result = await self.publish_now(
+            native_request(payload, target=target_commit is not None),
+            admission=admission,
+            publisher=publisher,
+            target_commit=target_commit,
         )
+        if target_commit is not None:
+            return encode(result)
+        state, receipt = result
         return encode(
             {
                 **public(state),

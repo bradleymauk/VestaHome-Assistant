@@ -3,6 +3,7 @@
 import json
 import re
 from datetime import UTC, datetime, timedelta
+from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .library import LibraryError
@@ -363,6 +364,42 @@ def recurrence_settlement(item, now, *, delivered):
         now = instant(last.isoformat(timespec="minutes"), item["zone"]) or now
     elapsed = missed_locals(item, now)
     return upcoming, [local for local in elapsed if not delivered or local != item["local"]]
+
+
+def settle_occurrence(row, outcome, now):
+    """Return the replacement and missed snapshots for either journal.
+
+    A claimed occurrence carries its own revision. The Current journal uses
+    a single revision for all rows and stores the series only on snapshots.
+    """
+    claimed = "claim" in row
+    delivered = outcome == "published"
+    future, elapsed = recurrence_settlement(row, now, delivered=delivered)
+
+    def missed(local, original):
+        reason = elapsed_reason(row, local, outcome)
+        item = row | {"local": local, "state": "missed", "reason": reason, "repeat": "once"}
+        if not original:
+            item["id"] = str(uuid4())
+        if claimed:
+            item["claim"] = None
+            if not original:
+                item["revision"] = 1
+            if reason in ("delivery_uncertain", "interrupted"):
+                item["state"] = "uncertain"
+        else:
+            item["series"] = None if original else row["id"]
+        return item
+
+    snapshots = [
+        missed(local, False) for local in elapsed if future is not None or local != row["local"]
+    ]
+    if future is None:
+        return None if delivered else missed(row["local"], True), snapshots
+    active = row | {"local": future}
+    if claimed:
+        active.update(state="active", reason="", claim=None, revision=row["revision"] + 1)
+    return active, snapshots
 
 
 def quiet_policy(value):

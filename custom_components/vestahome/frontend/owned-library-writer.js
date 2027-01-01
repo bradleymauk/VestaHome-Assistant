@@ -68,7 +68,7 @@ export class OwnedLibraryWriter {
     const generation=this.client.generation,phase=pending.phase;
     return ()=>{this.current(generation);this.currentOriginal(pending,phase);admitted?.();};
   }
-  wireProduct(){return {version:2,...(this.client.product==='Note'?{product:'Note'}:{})};}
+  wireProduct(){return {version:2,...this.client.wireScope};}
   receiptKey(collection){
     const user=this.client.hass?.user?.id;
     const namespace=this.client.product==='Note'?'vestahome.library.note.original.v1':'vestahome.library.original.v1';

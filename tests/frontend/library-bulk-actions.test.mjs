@@ -77,12 +77,12 @@ async function recoverMiddleAfterReload(document,panel,frames,selected,capture){
     const ids=frame.arguments.identities??frame.arguments.targets.map(row=>row.identity);
     const start=index<2?0:64;
     assert.deepEqual(ids,selected.slice(start,start+64));
-    assert.equal(frame.product,client.product??undefined);
+    assert.equal(frame.product,client.product==='Flagship'?undefined:client.product);
   }
   const lookups=frames.filter(frame=>frame.op==='reconcile');
   assert.equal(lookups.length,1);
   assert.deepEqual(lookups[0].token,changes.at(-1).token);
-  assert.equal(lookups[0].product,client.product??undefined);
+  assert.equal(lookups[0].product,client.product==='Flagship'?undefined:client.product);
 }
 
 for(const product of ['Flagship','Note'])test(product+' uses the same verified Saved totals for sparse and full removal receipts',()=>{

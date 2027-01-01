@@ -2,7 +2,7 @@ import {captureBrowserAuthority} from './record-read-scope.js';
 import {operationUuid} from './operation-uuid.js';
 import {sha256} from './sha256.js';
 import {settleReviewedOriginal,readOriginalCheckpoint,requireOriginalCheckpoint,forgetOriginalCheckpoint} from './original-checkpoint.js';
-import {VIRTUAL_NOTE_PLAYBACK_TARGET_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from './note-board-settings.js';
+import {boardRoute} from './board-identity.js';
 
 // Preserve the session key of already-issued permits, including on reopen.
 function streamKey(user,target){
@@ -23,8 +23,7 @@ export class BoardPublication{
   constructor(workspace,board){
     this.workspace=workspace;
     this.board=board;
-    this.revisioned=board.entry_id===VIRTUAL_NOTE_WORKSPACE_TARGET_ID;
-    this.target=this.revisioned?VIRTUAL_NOTE_PLAYBACK_TARGET_ID:board.shared_board;
+    ({snapshot:this.revisioned,playback:this.target}=boardRoute(board));
   }
   get connected(){
     return this.board.virtual?this.workspace.capabilities?.shared_execution===true:

@@ -1,7 +1,7 @@
 import {RotationDraftReview} from './rotation-draft-review.js';
 import {rotationRunStates,validRotationReference,verifyRotationOutcome} from './rotation-publication-receipt.js';
 import {adoptEditorRotationReceipt} from './rotation-receipt.js';
-import {selectedWorkspaceTarget,workspaceTarget} from './board-identity.js';
+import {boardRoute,selectedWorkspaceTarget,workspaceTarget} from './board-identity.js';
 import {validateMessage} from './editor.js';
 import {VIRTUAL_NOTE_PLAYBACK_TARGET_ID} from './note-board-settings.js';
 import {measureLibraryWork} from './library-timing.js';
@@ -155,8 +155,7 @@ export class RotationEditor{
   }
   hasPublicationHold(board,collection){
     if(this.nativeOriginal(this.nativeOriginalKey('start',board))||this.nativeOriginal(this.nativeOriginalKey('stop',board)))return true;
-    const product=board.product??'Flagship',note=product==='Note';
-    const target=note&&board.virtual?VIRTUAL_NOTE_PLAYBACK_TARGET_ID:board.shared_board??board.id;
+    const product=board.product??'Flagship',target=boardRoute(board).playback??board.id;
     const scope=collection??this.publicationCollection??this.client?.originalCollection;
     if(!scope||!target)return false;
     const key=this.publicationKeyFor(scope,product,board,target);
@@ -986,17 +985,17 @@ export class RotationEditor{
   }
   async activateTarget(check){
     const selected=this.target.value,revision=this.targetSelectionRevision,product=this.product,collection=this.publicationCollection;
-    const board=this.targetPreview.native(),entry=board?.entry_id,binding=board?.shared_board;
+    const board=this.targetPreview.native(),{entry,snapshot,playback:binding,selection}=boardRoute(board);
     const validate=expected=>{
       check();
       if(!expected||this.target.value!==expected||this.targetSelectionRevision!==revision||
         this.product!==product||this.publicationCollection!==collection)throw libraryError('library_session_changed');
     };
-    validate(binding||entry);
+    validate(selection);
     let target=selected;
     // Activation can allocate a portable ID. Its format-1 catalog is not
     // binding evidence. Verify the exact selected ID through Current instead.
-    if(entry!==VIRTUAL_NOTE_PLAYBACK_TARGET_ID){
+    if(!snapshot){
       const catalog=await this.request('targets_activate');validate(selected);
       if(catalog?.format!==1||!collection||catalog.collection!==collection||!Array.isArray(catalog.targets)||catalog.targets.length>256)
         throw libraryError('invalid_library_response');
@@ -1010,7 +1009,7 @@ export class RotationEditor{
     const current=()=>{
       validate(target);
       const active=this.targetPreview.native();
-      if(active?.entry_id!==entry||(active.shared_board||active.entry_id)!==target||
+      if(active?.entry_id!==entry||boardRoute(active).playback!==target||
         Boolean(active.virtual)!==Boolean(board.virtual))throw libraryError('library_session_changed');
     };
     await reviewedCurrent(this,target,collection,current);
@@ -1020,7 +1019,7 @@ export class RotationEditor{
   async discoverPending(check){
     if(this.pending||!this.target.value)return;
     const native=this.targetPreview?.native?.();
-    if(native&&!native.shared_board&&native.entry_id!==VIRTUAL_NOTE_PLAYBACK_TARGET_ID)return;
+    if(native&&!boardRoute(native).playback)return;
     const target=this.target.value,selection=this.targetSelectionRevision,key=this.publicationKey;
     const result=await this.request('rotation_publish_pending',{target});check();
     if(key!==this.publicationKey||target!==this.target.value||selection!==this.targetSelectionRevision)throw libraryError('library_session_changed');

@@ -68,7 +68,7 @@ from custom_components.vestahome.schedule_store import ScheduleStore, encode
 from custom_components.vestahome.schedule_wire import dispatch as schedule_wire
 from tests.attribution_fixture import leave_one_attribution_slot
 from tests.note_history_fixture import bind_seeded_note_partition
-from tests.schedule_due_fixture import review_due, target_change
+from tests.schedule_due_fixture import native_target, review_due, target_change
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 from tests.test_note_playground import ACTOR, OTHER_ACTOR, MemoryStore, frame_with, publish_frame
 from tests.test_scheduling import definition
@@ -194,7 +194,6 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         from custom_components.vestahome.domain.assistant_playground import (
             VIRTUAL_NOTE_SCHEDULE_STORE_ID,
         )
-        from custom_components.vestahome.note_schedule_request import execute_note_schedule
 
         now = datetime(2026, 12, 2, 12, tzinfo=UTC)
         note = await self.reopen()
@@ -228,7 +227,7 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         )
 
         async def call(request, actor="admin"):
-            return await execute_note_schedule(
+            return await native_target(
                 note, request, "UTC", lambda: None, actor_id=actor, scheduler=scheduler
             )
 

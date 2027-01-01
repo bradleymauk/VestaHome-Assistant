@@ -24,8 +24,8 @@ import {SharedQuietHoursClient,QUIET_TEXT as Q} from './shared-quiet-hours-clien
 import {reviewScheduleQuietHours} from './quiet-schedule-review.js';
 import {observeQuietly} from './quiet-observation.js';
 import {watchRefresh} from './refresh-subscription.js';
-import {boardDisplayName,installBoardTargetPicker,selectedWorkspaceTarget,virtualNoteTarget,workspaceTargets,visibleConfiguredTargets,resolveRosterTarget} from './board-identity.js';
-import {captureBrowserAuthority,recordReadCurrent,retainRecordPreview,retainRecordSelection,sameBrowserAuthority} from './record-read-scope.js';
+import {boardRoute,boardDisplayName,installBoardTargetPicker,selectedWorkspaceTarget,virtualNoteTarget,workspaceTargets,visibleConfiguredTargets,resolveRosterTarget} from './board-identity.js';
+import {captureBrowserAuthority,recordReadCurrent,retainRecordPreview,retainRecordSelection} from './record-read-scope.js';
 import {sha256} from './sha256.js';
 import {scheduleCalendar} from './schedule-calendar.js';
 import {renderStoredBoardPreview} from './board-renderer.js';
@@ -40,8 +40,8 @@ const scheduleReason = code => code==='schedule_conflict' ? SCHEDULE_CONFLICT_ME
 const installation='installation',virtualBoard='virtual-board';
 const pageJournal=page=>page?.note?virtualBoard:installation;
 export function captureScheduleScope(target){
-  const entry=target?.entry_id,product=target?.product??'Flagship';
-  return Object.freeze({entry,product,journal:entry===VIRTUAL_NOTE_WORKSPACE_TARGET_ID?virtualBoard:installation});
+  const {entry,snapshot}=boardRoute(target);
+  return Object.freeze({entry,product:target?.product??'Flagship',journal:snapshot?virtualBoard:installation});
 }
 export function scheduleRecovery(client,scope){
   const board=scope?.journal!==installation&&client?.pendingNoteSchedule;
@@ -54,7 +54,7 @@ function sharedScheduleTarget(page,identity,workspace){
     return noteScheduleTargets(workspace,target??(page.note_rotation_available?{}:null),identity)[0];
   }
   if(!target)return;
-  const native=resolveRosterTarget(workspaceTargets(workspace),identity,null,row=>row.shared_board??row.entry_id);
+  const native=resolveRosterTarget(workspaceTargets(workspace),identity,null,row=>boardRoute(row).selection);
   return native?{...native,...target,entry_id:native.entry_id}:target;
 }
 function noteScheduleTargets(workspace,verified,id=VIRTUAL_NOTE_WORKSPACE_TARGET_ID){
@@ -213,13 +213,13 @@ export class ScheduleClient {
         &&(value.collection===undefined||validScheduleId(value.collection))&&Number.isSafeInteger(value.revision)&&value.revision>=0,
       value=>[value.request_id,value.revision,value.collection].join("/"),220);}
   get pending(){return this.writer.pending||this.localOriginals.pending;}
+  originalsFor(journal){return journal===virtualBoard?this.noteOriginals:this.localOriginals;}
   reconcile({journal=installation,current=()=>true,reviewed=null,original}={}){
     const retained=scheduleRecovery(this,{journal});
     if(!retained||retained.journal!==journal||original&&original!==retained.original)throw pendingScheduleOriginal();
     if(retained.original.connected)return this.writer.recover(reviewed,current);
     const virtual=journal===virtualBoard,generation=this.generation;
-    const checkpoint=virtual?this.noteOriginals:this.localOriginals;
-    return checkpoint.recover(()=>current()&&generation===this.generation&&(virtual||!this.connected),async(valid,original)=>{
+    return this.originalsFor(journal).recover(()=>current()&&generation===this.generation&&(virtual||!this.connected),async(valid,original)=>{
       const {page,committed,reviewable=true}=virtual
         ?await this.lookupTargetOriginal(original,valid):await this.lookupInstallationOriginal(original,valid);
       const resolved=committed||reviewable&&reviewed?.originalMissing===original.request_id
@@ -261,32 +261,49 @@ export class ScheduleClient {
     const transport=this.transport(page);
     if(transport===virtualBoard)return this.readNotePreview(page,payload.id,current);
     if(transport==='connected'){if(payload.op==='initialize'&&payload.confirm===true)return this.writer.initialize();if(payload.op!=='get')throw fail('connected_schedules_unavailable');return this.reader.get(payload,current);}
-    const hass=this.getHass();if(this.busy||!hass?.callWS||hass.connection?.connected===false)throw fail('schedules_unavailable');this.busy=true;const generation=this.generation,onLost=()=>this.generation++;hass.connection.addEventListener?.('disconnected',onLost);
-    try{const value=await exchangeSchedulePayload(hass,{type:'vestahome/schedules',payload:JSON.stringify(payload)},
-      ()=>current()&&generation===this.generation&&sameBrowserAuthority(hass,this.getHass()),
-      {limit:payload.op==='original'?2048:payload.installation?512*1024:256*1024,error:()=>fail('schedules_unavailable')});
-      if(payload.installation)return this.installationPage(schedulePage(value.installation),value.target);
-      if(payload.op==='get'){
-        require(value.store_id===payload.store_id&&value.generation===payload.generation&&value.entry?.id===payload.id);
-        const {message,options}=value.entry;
-        if(isNoteBoard(message)){
-          require(message.version===1&&Object.keys(message).sort().join()==='frame,kind,product,version'
-            &&validNoteTransitionOptions(options));
-          validateMessage(message.frame,this.values,'Note');
-        }else if(message?.kind==='rotation'){
-          require(message.version===1&&Object.keys(message).sort().join()==='definition,kind,version'
-            &&object(options)&&Object.keys(options).length===0);
-          validateRotation(message.definition,this.values,isNoteRotation(message)?'Note':'Flagship');
-        }else validateMessage(message,this.values);
-        return value.entry;
-      }
-      if(payload.op==='original'){
-        require(object(value)&&value.state==='ready'&&value.store_id===payload.request.store_id
-          &&value.operation_id===payload.request.request_id&&validScheduleCounter(value.generation));
-        return value;
-      }
-      return schedulePage(value);
-    }finally{hass.connection.removeEventListener?.('disconnected',onLost);this.busy=false;}
+    const value=await this.exchangeNative(payload,current);
+    if(payload.installation)return this.installationPage(schedulePage(value.installation),value.target);
+    if(payload.op==='get'){
+      require(value.store_id===payload.store_id&&value.generation===payload.generation&&value.entry?.id===payload.id);
+      const {message,options}=value.entry;
+      if(isNoteBoard(message)){
+        require(message.version===1&&Object.keys(message).sort().join()==='frame,kind,product,version'
+          &&validNoteTransitionOptions(options));
+        validateMessage(message.frame,this.values,'Note');
+      }else if(message?.kind==='rotation'){
+        require(message.version===1&&Object.keys(message).sort().join()==='definition,kind,version'
+          &&object(options)&&Object.keys(options).length===0);
+        validateRotation(message.definition,this.values,isNoteRotation(message)?'Note':'Flagship');
+      }else validateMessage(message,this.values);
+      return value.entry;
+    }
+    if(payload.op==='original'){
+      require(object(value)&&value.state==='ready'&&value.store_id===payload.request.store_id
+        &&value.operation_id===payload.request.request_id&&validScheduleCounter(value.generation));
+      return value;
+    }
+    return schedulePage(value);
+  }
+  // Both native journals share a single HA websocket lease. Check the captured
+  // actor, connection and generation even if HA mutates the hass object in place.
+  async exchangeNative(payload,current,target=false){
+    const hass=this.getHass(),generation=this.generation,authority=captureBrowserAuthority(hass);
+    const read=payload.op==='list'?this.reader.listRequest:null;
+    // A newer reviewed list retires the previous read. A late reply cannot
+    // release the new owner's lease. No mutation is ever superseded.
+    const supersedes=read!=null&&this.nativeLease?.read!=null&&this.nativeLease.read!==read;
+    if(this.busy&&!supersedes||!hass?.connection||hass.connection.connected===false)throw fail('schedules_unavailable');
+    const lease=this.nativeLease={read};
+    const connection=hass.connection,onLost=()=>this.generation++;
+    this.busy=true;connection.addEventListener?.('disconnected',onLost);
+    try{
+      return await exchangeSchedulePayload(hass,{type:'vestahome/schedules',payload:JSON.stringify(payload)},
+        ()=>current()&&generation===this.generation&&authority(this.getHass()),
+        target?{error:invalidNoteSchedule}:{limit:payload.op==='original'?2048:payload.installation?512*1024:256*1024,error:()=>fail('schedules_unavailable')});
+    }finally{
+      connection.removeEventListener?.('disconnected',onLost);
+      if(lease===this.nativeLease){this.nativeLease=null;this.busy=false;}
+    }
   }
   async list({journal=installation,current=()=>true,includeVirtual=false}={}){
     require(journal===installation||journal===virtualBoard);
@@ -359,9 +376,8 @@ export class ScheduleClient {
     if(transport==='connected')return this.writer.change(payload,admit);
     if(transport===virtualBoard||payload.op!=='quiet')admitScheduleAction(page,payload);
     const command=immutable(structuredClone(payload)),epoch=this.generation,virtual=transport===virtualBoard;
-    const checkpoint=virtual?this.noteOriginals:this.localOriginals;
     const {original,request}=virtual?this.targetCommand(page,command):this.installationCommand(page,command);
-    return checkpoint.dispatch(original,()=>current()&&this.generation===epoch,async valid=>{
+    return this.originalsFor(pageJournal(page)).dispatch(original,()=>current()&&this.generation===epoch,async valid=>{
       const reply=virtual?await this.exchangeNoteSchedule(request,valid):await this.request(request,{current:valid});
       const result=virtual?this.readNotePage(reply):reply;
       if(!valid())throw pendingScheduleOriginal();
@@ -477,15 +493,10 @@ export class ScheduleClient {
 
   async exchangeNoteSchedule(command,current) {
     const hass=this.getHass();
-    const userId=hass?.user?.id;
-    const admitted=()=>{
-      const latest=this.getHass();
-      return current()&&latest?.connection===hass?.connection&&latest?.user?.id===userId&&latest?.user?.is_admin===true;
-    };
-    if(command.collection!==undefined)
-      return this.reader.exchange(connectedVirtualNoteCommand(command),hass,this.reader.epoch,admitted);
-    return exchangeSchedulePayload(hass,{type:'vestahome/schedules',payload:JSON.stringify({product:'Note',...command})},
-      admitted,{error:invalidNoteSchedule});
+    const admitted=()=>current()&&this.getHass()?.user?.is_admin===true;
+    return command.collection!==undefined
+      ?this.reader.exchange(connectedVirtualNoteCommand(command),hass,this.reader.epoch,admitted)
+      :this.exchangeNative({product:'Note',...command},admitted,true);
   }
 
   readNotePage(reply) {

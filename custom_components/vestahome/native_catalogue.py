@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 from .connected_library_authority import ServerActor
+from .connected_library_product_reads import library_products
 from .const import DOMAIN
 from .native_actions import request
 from .publication_author import ASSISTANT_ACTOR
@@ -47,11 +48,10 @@ async def choices(hass, cache=None):
         and cache.policy == policy
     ):
         return cache.labels
-    products = ({}, {"product": "Note"}) if policy.get("note_library_version") == 1 else ({},)
     result = []
     for rotation in (False, True):
         labels = []
-        for product in products:
+        for product in library_products(policy):
             labels.extend(
                 await _product_choices(connected, actor, check, policy, rotation, product)
             )
@@ -69,15 +69,14 @@ async def choices(hass, cache=None):
 
 
 async def _product_choices(connected, actor, check, policy, rotation, product):
+    name, wire = product
     labels, cursor = [], None
     for _ in range(8):
-        fields = dict(limit=64, cursor=cursor, trashed=False, **product)
+        fields = dict(limit=64, cursor=cursor, trashed=False, **wire)
         if rotation:
             fields.update(collection=policy["collection"], tags=[], match_all=False)
-        elif product:
-            fields.update(include_permissions=True)
         else:
-            fields.update(users_only=True, presentation=True)
+            fields.update(users_only=True, presentation=True, include_permissions=True)
         page = await request(
             connected, actor, check, "rotation_items" if rotation else "items", **fields
         )
@@ -89,7 +88,7 @@ async def _product_choices(connected, actor, check, policy, rotation, product):
                 and not (row.get("ownership") or {}).get("private")
                 and not row.get("trashed")
             ):
-                label = row["name"] + (" (Note)" if product else "")
+                label = row["name"] + (f" ({name})" if wire else "")
                 labels.append(dict(value=row["id"], label=label))
         cursor = page["next" if rotation else "next_cursor"]
         if cursor is None:

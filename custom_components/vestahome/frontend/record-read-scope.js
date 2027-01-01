@@ -88,8 +88,9 @@ export function compareLibraryProjection(policy,{closing=policy,pages=[],product
   if(closing.collection!==policy.collection||closing.policy_revision!==policy.policy_revision)return 'authority';
   if(pages.some(page=>[page?.cursor_collection,page?.next_cursor?.collection_id,page?.previous_cursor?.collection_id]
     .some(collection=>collection!==undefined&&collection!==policy.collection)))return 'authority';
-  if(product&&pages.some(page=>page?.product!==product))return 'stale';
-  if(product&&pages.some(page=>page.policy_revision!==policy.policy_revision))return 'authority';
+  if(product&&pages.some(page=>(page?.product??'Flagship')!==product))return 'stale';
+  if(product&&pages.some(page=>(product!=='Flagship'||page.policy_revision!==undefined)
+    &&page.policy_revision!==policy.policy_revision))return 'authority';
   return closing.generation===policy.generation&&pages.every(page=>page?.generation===policy.generation)?'current':'stale';
 }
 

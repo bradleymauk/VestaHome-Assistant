@@ -156,6 +156,40 @@ test('A paginated Saved delete rereads one affected page and retains its categor
   assert.equal(value.pageScope.category_id,'saved');assert.equal(list.scrollTop,96);
 }));
 
+for(const product of ['Note','Flagship'])for(const command of ['purge','purge_selected'])
+test(product+' '+command+' refills one reverse Deleted page only while the reviewed scope remains current',async()=>{
+  for(const scenario of ['retained','policy','last','retired']){
+    const {value}=fixture(),authority={collection:'x',policy_revision:'7'},generation='9';
+    const all=Array.from({length:35},(_,i)=>({id:'row-'+i,revision:'1',category_id:'saved',trashed:true,is_original:false}));
+    const page=scenario==='last'?all.slice(0,1):all.slice(3),[removed]=page,reads=[];
+    const anchor={collection_id:'x',generation:'8',position:'36',identity:'prior',
+      scope:[product==='Note'?'catalog-user-items-recent':'catalog-items-recent','saved',true,product]};
+    const scope={generation:'8',authority,trashed:true,recent:true,category_id:'saved'};
+    const count=scenario==='last'?'1':'35';
+    Object.assign(value,{view:'deleted',savedId:'saved',pageEntries:page,pageScope:scope,
+      categoryPage:{generation:'8',counts:{active:'0',saved_active:'0',deleted:count,saved_deleted:count},entries:[]},
+      itemBackwards:true,itemPageAnchor:anchor,itemPrevious:anchor,drawCategoryRail(){},drawItems(){},
+      items:()=>assert.fail('unexpected aggregate refresh')});
+    Object.assign(value.client,{product,pending:{descriptor:{command},policy:authority},
+      ownedPolicy:async()=>({...authority,generation,policy_revision:scenario==='policy'&&reads.length?'8':'7'}),
+      page:async(op,args)=>{
+        reads.push(op);assert.equal(args.backwards,true);assert.equal(args.trashed,true);
+        assert.deepEqual(args.cursor,{...anchor,generation});
+        if(scenario==='retired')value.client.generation=1;
+        return {generation,entries:[all[2],...page.slice(1)],previous_cursor:{...anchor,generation,identity:all[2].id},next_cursor:null};
+      }});
+    const batch=command==='purge_selected',result={status:'committed',generation,affected:batch?'1':null,references:[],
+      delta:{format:1,...authority,base_generation:'8',generation,category_order:null,entries:[],
+        ...(batch?{removed:[[removed.id,removed.revision]]}:{})}};
+    const applied=await value.applyBoardLifecycleDelta([removed],command,result,()=>{});
+    assert.equal(applied,scenario==='retained');assert.deepEqual(reads,scenario==='last'?[]:['page_items']);
+    if(applied){
+      assert.equal(value.pageEntries[0],all[2]);assert.ok(!value.pageEntries.includes(removed));
+      assert.equal(value.categoryPage.counts.saved_deleted,'34');assert.equal(value.itemPrevious.generation,generation);
+    }else{assert.equal(value.pageScope,scope);assert.equal(value.pageEntries,page);}
+  }
+});
+
 test('A verified Deleted board restore keeps survivor rows, scroll and the selected category',()=>documentRows(async()=>{
   const {value,entries}=fixture(),policy={collection:'x',policy_revision:'7',generation:'9'};
   value.view='deleted';value.savedId='saved';value.pageScope={generation:'8',category_id:'saved',trashed:true,authority:policy};

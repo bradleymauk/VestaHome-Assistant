@@ -113,11 +113,11 @@ export class LibrarySavedDrag{
     if(source.category&&source.kind==='boards'){
       const entry=source.entries[0];return this.owner.applyDrop({kind:'category',id:entry.id,revision:entry.revision,generation:source.scope.generation,epoch:source.epoch,session:source.session,view:'saved'},{kind:'category',...target});
     }
-    const moving=source.entries.filter(entry=>entry.category_id!==target.id),note=this.client.product==='Note';
+    const moving=source.entries.filter(entry=>entry.category_id!==target.id);
     const boards=source.kind==='boards';
     const hass=this.owner.workspace.hass;
     const report=hass?.callWS? summary=>hass.callWS({type:'vestahome/library',action:'bulk_timing',payload:summary}):null;
-    const timing=!source.category&&!target.create?beginSavedMoveTiming(source.kind,moving.length,note?'Note':'Flagship',report):null;
+    const timing=!source.category&&!target.create?beginSavedMoveTiming(source.kind,moving.length,this.client.product??'Flagship',report):null;
     const countsReady=timing&&captureSavedMoveCounts(this.owner.library,source.kind,moving,target.id);
     let admission,completed,settledGeneration=null;
     try{completed=await this.owner.run(this.owner.library,async valid=>{

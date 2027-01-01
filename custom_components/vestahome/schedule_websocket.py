@@ -15,7 +15,6 @@ from .frontend_targets import shared_execution_required
 from .library_database import LibraryStorageError
 from .library_host import DATA_KEY
 from .library_websocket import _RequestLease
-from .note_schedule_request import execute_note_schedule
 from .publication_author import ASSISTANT_ACTOR
 from .schedule_runtime import ScheduleRuntime
 from .schedule_wire import NativeSchedulePayload, encode
@@ -143,8 +142,6 @@ async def websocket_schedules(hass, connection, msg):
                 "rotation_original",
                 "rotation_acknowledge",
             )
-            if journal is None and not rotation:
-                request = payload.schedule
             computer_check = execution_guard(
                 hass, connection, "publishing" if rotation or op == "publish_now" else "scheduling"
             )
@@ -219,6 +216,7 @@ async def websocket_schedules(hass, connection, msg):
                     result = await scheduler.native_rotations.review(target_id, admission)
                 result = encode({"target_id": target_id, "original": result})
             else:
+                request = payload.schedule
                 destination = None
                 if op in ("create", "edit", "resume"):
                     if journal is not None:
@@ -278,23 +276,7 @@ async def websocket_schedules(hass, connection, msg):
                             if loaded is None or loaded[0] is not target[0]:
                                 raise ScheduleError("target_unavailable")
 
-                if journal is not None:
-                    # The target commits under Current's existing loop admission fence.
-                    result = encode(
-                        await execute_note_schedule(
-                            note,
-                            request,
-                            hass.config.time_zone,
-                            direct_admission,
-                            actor_id=getattr(user, "id", None),
-                            scheduler=scheduler,
-                        )
-                    )
-                elif request["op"] == "publish_now":
-                    result = await scheduler.manual(
-                        payload, admission=direct_admission, publisher=ASSISTANT_ACTOR
-                    )
-                else:
+                async def installation_request():
                     # Native HA state must be rechecked on the loop, even though
                     # SQLite invokes the final guard on its retained worker.
                     denial = "blocked"
@@ -318,7 +300,7 @@ async def websocket_schedules(hass, connection, msg):
                             raise ScheduleError(denial) from None
 
                     try:
-                        result = await owner.service.async_schedule_request(
+                        return await owner.service.async_schedule_request(
                             payload,
                             hass.config.time_zone,
                             actor=ASSISTANT_ACTOR,
@@ -333,10 +315,17 @@ async def websocket_schedules(hass, connection, msg):
                         )
                     finally:
                         fence.retire()
-                    if request["op"] == "quiet":
-                        scheduler.invalidate()
-                    result = await payload.installation_result(result, note)
-            admission()
+
+                result = await payload.execute(
+                    scheduler,
+                    note,
+                    hass.config.time_zone,
+                    direct_admission,
+                    getattr(user, "id", None),
+                    installation_request,
+                )
+            if rotation:
+                admission()
         except (LibraryError, LibraryStorageError) as error:
             failure = error.code
         except LocalApiError as error:

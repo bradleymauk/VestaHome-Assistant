@@ -2,8 +2,8 @@ import { editorGlyphs, validateMessage, TRANSITIONS } from './editor.js';
 import {captureBrowserAuthority} from './record-read-scope.js';
 import {BoardPublication,streamPermit} from './board-publication.js';
 import {directPublication} from './original-checkpoint.js';
-import {selectedWorkspaceTarget} from './board-identity.js';
-import {observeSnapshot,noteSnapshotFrame,noteBoardIdentity,VIRTUAL_NOTE_WORKSPACE_TARGET_ID,VIRTUAL_NOTE_PLAYBACK_TARGET_ID} from './note-board-settings.js';
+import {boardRoute,selectedWorkspaceTarget} from './board-identity.js';
+import {observeSnapshot,noteSnapshotFrame,noteBoardIdentity} from './note-board-settings.js';
 import {draftBinding,restoreReconnectDraft} from './reconnect-draft.js';
 
 // Each observing surface owns one lifetime. The editor additionally supplies
@@ -21,7 +21,7 @@ export class BoardObservation {
     if(this.bound)this.release();else this.generation++;
     this.bound={...entry,product:entry.product??'Flagship'};
   }
-  get snapshotTransport(){return this.bound?.entry_id===VIRTUAL_NOTE_WORKSPACE_TARGET_ID;}
+  get snapshotTransport(){return boardRoute(this.bound).snapshot;}
   get stream(){return this.snapshotTransport?null:this.detached??this.workspace.session;}
   get visibleSnapshot(){return this.activeAdapter?this.activeAdapter.visibleSnapshot:this.snapshot;}
   get ready(){return this.snapshotTransport?Boolean(this.activeAdapter?.ready??this.watch):Boolean(this.stream?.ready);}
@@ -295,7 +295,7 @@ export function schedulePublicationPending(workspace,board,collection){
   return Boolean((session?.entryId===board.entry_id&&publicationInFlight(session?.state))
     ||directPublication(workspace._hass,board.entry_id,board.product??'Flagship').pending()
     ||streamPermit(workspace._hass,board)
-    ||[VIRTUAL_NOTE_WORKSPACE_TARGET_ID,VIRTUAL_NOTE_PLAYBACK_TARGET_ID].includes(board.entry_id)&&workspace.notePlayground?.snapshotOriginal?.()
+    ||boardRoute(board).snapshot&&workspace.notePlayground?.snapshotOriginal?.()
     ||workspace.libraryPanel?.rotation?.hasPublicationHold?.(board,collection));
 }
 
