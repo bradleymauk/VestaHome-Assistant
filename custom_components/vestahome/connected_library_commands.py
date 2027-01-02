@@ -12,6 +12,7 @@ from .domain.connected_access import (
     supports_board_privacy,
     supports_board_tags,
 )
+from .domain.connected_ownership import Ownership
 from .domain.library import LibraryError
 from .domain.library_names import mutable_board_identity
 
@@ -53,8 +54,6 @@ class ConnectedCommands:
 
     def __init__(self, catalog, context, *, new_id, now):
         self.catalog, self.records, self.context = catalog, catalog.records, context
-        self.records.resolve_owner = context.owner
-        self.records.owner_scope = context.owners
         self.commands = CatalogMutations(catalog, new_id=new_id, now=now)
         self.warning = False
         self.rotation_category_counts = None
@@ -248,8 +247,8 @@ class ConnectedCommands:
                 message, inherited = asset.frame_for(self.records.product_scope), False
             else:
                 source = self.records.item(identity)
-                message, inherited = source.message, self.records.ownership(source.id)[2]
-            private = bool(inherited) if private is None else private
+                message, inherited = source.message, self.records.ownership(source.id).private
+            private = inherited if private is None else private
             result = self.commands.create(message=message, **args)
             if identity not in self.catalog._ranks:
                 result = replace(result, tags=source.tags)
@@ -266,11 +265,13 @@ class ConnectedCommands:
                 return self._batch(command, args)
             result = getattr(self.commands, command)(**args)
         if command in {"create", "copy"}:
+            actor = self.context.actor
             self.records.assign(
-                result, self.context.principal.group, self.context.actor.client, bool(private)
+                result,
+                Ownership(self.context.principal.group, actor.client, bool(private), result.id),
             )
         elif command == "overwrite":
-            self.records.assign(result[1], *previous)
+            self.records.assign(result[1], previous)
             if transfer:
                 self.records.transfer(
                     result[0], self.context.principal.group, self.context.actor.client, result[1].id
@@ -278,9 +279,9 @@ class ConnectedCommands:
         elif command == "replace_original":
             current, archive = result
             if archive is None:
-                self.records.assign(current, None, None, False)
+                self.records.assign(current, Ownership(None, None, False, current.id))
             else:
-                self.records.assign(archive, *self.records.ownership(current.id))
+                self.records.assign(archive, self.records.ownership(current.id))
         if command in {"create", "copy", "overwrite", "replace_original"}:
             from .connected_board_savers import record
 

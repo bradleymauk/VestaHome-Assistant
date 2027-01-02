@@ -9,12 +9,13 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from custom_components.vestahome.board_provisioning_store import BoardProvisioningStore
+from custom_components.vestahome.connected_board_settings import ConnectedBoardSettings
 from custom_components.vestahome.domain.shared_settings import SharedSettingsError
 from custom_components.vestahome.gateway_authorization import GatewayAuthorizationError
 from custom_components.vestahome.gateway_board_provisioning import request
 from tests import test_board_management as native_fixture
 from tests import test_gateway_shared_settings as settings_fixture
-from tests.test_shared_settings import BOARD, Permit
+from tests.test_shared_settings import BOARD, ZONES, Permit
 
 
 class CredentialExchangeTests(unittest.IsolatedAsyncioTestCase):
@@ -31,21 +32,24 @@ class CredentialExchangeTests(unittest.IsolatedAsyncioTestCase):
     exchange = settings_fixture.SettingsExchangeTests.exchange
 
     async def asyncSetUp(self):
-        await settings_fixture.SettingsExchangeTests.asyncSetUp(self)
+        await settings_fixture.SettingsExchangeTests.seed_settings(self)
         store = BoardProvisioningStore(self.root / "board-provisioning", self.before.context)
         await self.execute(partial(store.initialize, Permit()))
         await self.execute(partial(store.bind, BOARD, "board-a", frozenset({"board-a"}), Permit()))
-        await self.library.async_attach_board_provisioning(
-            store, frozenset({"board-a"}), self.check
+        self.settings = ConnectedBoardSettings(
+            self.library,
+            self.root,
+            lambda: [dict(native="board-a")],
+            lambda: self.before.context[:2],
+            ZONES,
         )
+        self.gateway = await self.settings.open(self.before.context, self.check)
+        self.participant = self.gateway.host
         self.private = self.library.board_provisioning.host
 
     async def test_application_composition_owns_one_durable_registry_and_backup_pause(self):
+        self.assertIs(await self.settings.open(self.before.context, self.check), self.gateway)
         self.assertIs(self.library.shared_settings.bindings(), self.private.current_bindings())
-        with self.assertRaises(SharedSettingsError):
-            await self.library.async_attach_board_provisioning(
-                self.private.store, frozenset({"board-a"}), self.check
-            )
         await self.private.pause_for_backup()
         with self.assertRaises(SharedSettingsError):
             self.library.shared_settings.bindings()
@@ -97,7 +101,7 @@ class CredentialExchangeTests(unittest.IsolatedAsyncioTestCase):
             "sys.modules", {"homeassistant.const": SimpleNamespace(CONF_API_KEY="api_key")}
         ):
             self.assertEqual(
-                await self.library.async_apply_shared_board(native.hass, "board-a", self.check),
+                await self.library.board_configuration.apply(native.hass, "board-a", self.check),
                 "applied",
             )
         self.assertEqual(entries.entry.data["api_key"], "synthetic-key")
@@ -130,7 +134,7 @@ class CredentialExchangeTests(unittest.IsolatedAsyncioTestCase):
 
         with patch("custom_components.vestahome.shared_board_application.apply_entry", blocked):
             task = asyncio.create_task(
-                self.library.async_apply_shared_board(
+                self.library.board_configuration.apply(
                     SimpleNamespace(data={DATA_KEY: owner}), "board-a", self.check
                 )
             )
@@ -163,7 +167,7 @@ class CredentialExchangeTests(unittest.IsolatedAsyncioTestCase):
             raise AssertionError("Backup reservation must reject before application admission")
 
         with self.assertRaises(SharedSettingsError):
-            await self.library.async_apply_shared_board(SimpleNamespace(), "board-a", forbidden)
+            await self.library.board_configuration.apply(SimpleNamespace(), "board-a", forbidden)
         self.assertFalse(application.busy)
         application.end_backup()
 

@@ -9,12 +9,8 @@ from aiohttp import ClientSession, ClientTimeout, DummyCookieJar, TraceConfig
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 
-from .client import (
-    _async_send_payload,
-    async_read_message,
-    async_read_note_message,
-    publication_payload,
-)
+from ._protocol import publication_payload
+from .client import _async_send_payload, async_read_message, async_read_note_message
 from .domain.configuration import ConnectionDraft
 from .domain.message import LogicalMessage, NoteMessage
 

@@ -3,47 +3,38 @@
 from .domain.connected_access import Resource, supports_board_privacy, supports_board_tags
 
 
-def project_board_page_permissions(
-    catalog, access, entries, *, deleted, note=False, permissions=True
-):
-    ownership = catalog.records.page_ownership(
-        entry["id"] for entry in entries if not entry.get("is_original", False)
+def project_board_rows(catalog, access, summaries, entries, scope, permissions):
+    """Keep permission inputs typed and disclose only the requested wire fields."""
+    compact = scope.note and not permissions
+    ownership = (
+        {}
+        if compact
+        else catalog.records.page_ownership(row.id for row in summaries if not row.is_original)
     )
     links = catalog.page_links(ownership) if permissions and ownership else {}
-    for entry in entries:
-        identity = entry["id"]
-        if note:
-            original = entry.get("is_original", False)
-            metadata = None if original else ownership[identity].as_data()
-            entry.update(is_original=original, private=metadata["private"] if metadata else False)
-        else:
-            metadata = None if entry["is_original"] else ownership[identity].as_data()
-            entry["ownership"] = metadata
+    for row, entry in zip(summaries, entries, strict=True):
+        if scope.presentation and row.catalog_rank is not None:
+            entry["catalog_rank"] = str(row.catalog_rank)
+        if not compact or not scope.users_only:
+            entry["is_original"] = row.is_original
+        if compact:
+            continue
+        owner = None if row.is_original else ownership[row.id]
+        if not scope.note:
+            entry["ownership"] = owner.as_data() if owner else None
         if permissions:
-            entry.update(
-                board_lifecycle_permissions(
-                    access,
-                    identity,
-                    deleted=deleted,
-                    ownership=metadata,
-                    linked=links.get(identity),
-                )
+            resource = (
+                Resource("CatalogOriginal", deleted=scope.deleted, catalog_asset=row.id)
+                if row.is_original
+                else catalog.records.saved_resource(owner, scope.deleted, links.get(row.id))
             )
+            if scope.note:
+                entry["private"] = resource.private
+            entry.update(board_lifecycle_permissions(access, resource))
 
 
-def board_lifecycle_permissions(access, identity, *, deleted, ownership, linked=None):
-    original = ownership is None
-    resource = (
-        Resource("CatalogOriginal", deleted=deleted, catalog_asset=identity)
-        if original
-        else Resource(
-            "LibraryItem",
-            access.owner(ownership["owner_group"]),
-            ownership["private"],
-            deleted,
-            linked,
-        )
-    )
+def board_lifecycle_permissions(access, resource):
+    original = resource.kind == "CatalogOriginal"
     actions = ("Delete", "Restore", "Purge", "Rename", "Recategorize", "SetPrivacy")
     permissions = {
         "can_privacy" if action == "SetPrivacy" else "can_" + action.lower(): access.decision(
@@ -54,7 +45,7 @@ def board_lifecycle_permissions(access, identity, *, deleted, ownership, linked=
         for action in actions
     }
     permissions["can_copy"] = (
-        not deleted
+        not resource.deleted
         and access.decision("View", resource) == "Allowed"
         and access.decision(
             "Create", Resource("LibraryItem", access.principal.group, resource.private)

@@ -4,7 +4,7 @@ import {unpackBoardDetailFrame,validateMessage} from './editor.js';
 import {OwnedLibraryWriter,ownsPreparedReview} from './owned-library-writer.js';
 import {beginLibraryTiming,beginLibraryReadTiming,libraryTurnTiming} from './library-timing.js';
 import {ROTATION_BLANK_ID,ROTATION_COLOR_FIELD_ID,validateRotationBlank} from './rotation-blank-source.js';
-import {boardPageQuery,sameBoardCursor,libraryBoardEditFloor,libraryMoveFloor,libraryRotationChangeFloor,onlyLibraryMovesSince,peerGenerationGap,verifiedBoardEditRows,verifiedBoardRenameRows,verifiedMoveRows,verifiedRotationPeerRows} from './library-move-projection.js';
+import {boardPageQuery,sameBoardCursor,libraryMoveFloor,onlyLibraryMovesSince,peerGenerationGap,verifiedBoardEditRows,verifiedBoardRenameRows,verifiedMoveRows,verifiedRotationPeerRows} from './library-move-projection.js';
 import {captureBrowserAuthority,compareLibraryProjection,libraryReadFailure} from './record-read-scope.js';
 import {BrowserOriginals,browserOriginalActor} from './original-checkpoint.js';
 import {readRotationReview} from './rotation-metadata.js';
@@ -558,9 +558,9 @@ export class LibraryClient {
     const withCounts=kind==='boards'&&(note||typeof usersOnly==='boolean');
     const gap=peerGenerationGap(policy,base);
     const renames=kind==='boards'&&gap>=1n&&gap<=128n
-      &&onlyLibraryMovesSince(policy,note?'note_renames':'board_renames',base);
+      &&onlyLibraryMovesSince(policy,libraryMoveFloor(this.product,'renames'),base);
     const edits=kind==='boards'&&!renames&&gap>=1n&&gap<=128n
-      &&onlyLibraryMovesSince(policy,libraryBoardEditFloor(this.product),base);
+      &&onlyLibraryMovesSince(policy,libraryMoveFloor(this.product,'edits'),base);
     if(!renames&&!edits&&!onlyLibraryMovesSince(policy,libraryMoveFloor(this.product,kind),base))return null;
     const {collection,policy_revision,generation}=policy;
     try{
@@ -591,7 +591,7 @@ export class LibraryClient {
     }
   }
   async readRotationPeerChanges(policy,base,check){
-    if(!onlyLibraryMovesSince(policy,libraryRotationChangeFloor(this.product),base))return null;
+    if(!onlyLibraryMovesSince(policy,libraryMoveFloor(this.product,'changes'),base))return null;
     const note=this.product==='Note';
     const {collection,policy_revision,generation}=policy;
     try{

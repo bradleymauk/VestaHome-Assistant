@@ -114,7 +114,7 @@ export const recordListStyles=`
   @media(max-width:700px){:host :is(dialog.durable-library,dialog.history-panel) [data-record-list-row]:not(:has([data-saved-editor])){grid-template-columns:minmax(0,1fr);}:host :is(dialog.durable-library,dialog.history-panel) [data-record-list-row]>[data-record-list-selection]{grid-template-columns:minmax(0,1fr);}:host :is(dialog.durable-library,dialog.history-panel) [data-record-list-metadata]{padding-inline-start:55px;}:host :is(dialog.durable-library,dialog.history-panel) [data-record-list-actions]{grid-column:1;}:host dialog.durable-library .rotation-browse-row>[data-record-list-actions]{grid-row:2;}:host dialog.durable-library .rotation-browse-row>.rotation-preview-attribution{grid-row:3;}:host dialog.durable-library .rotation-browse-row>.rotation-record-timing{grid-row:4;}}
 `;
 
-const isPrivateRecord=record=>record.ownership?.private===true||record.private===true;
+export const isPrivateRecord=record=>record.ownership?.private===true||record.private===true;
 export function appendLibraryRecordPreviewBadges(host,record,{date=null,synced=false,author=true}={}){
   if(author)appendAuthorPreview(host,record,{date});
   const isPrivate=isPrivateRecord(record);

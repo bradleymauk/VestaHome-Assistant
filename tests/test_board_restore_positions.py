@@ -8,6 +8,7 @@ from custom_components.vestahome.connected_library_records import ConnectedRecor
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.library_database import LibraryStorageError
 from custom_components.vestahome.library_records import LibraryRecords
+from tests import role_fixture
 from tests.test_connected_library import CANDLE, ConnectedLibraryFixture
 
 
@@ -235,7 +236,9 @@ class BoardRestorePositionTests(ConnectedLibraryFixture, unittest.TestCase):
         def revoke(*arguments, **options):
             result = entry(*arguments, **options)
             value = self.roles.read()
-            self.roles.set_approval(value["revision"], "alice", False, before_commit=lambda: None)
+            role_fixture.set_approval(
+                self.roles, value["revision"], "alice", False, before_commit=lambda: None
+            )
             return result
 
         with patch.object(delta, "_restored_board", side_effect=revoke):

@@ -8,7 +8,7 @@ import json
 import sqlite3
 from collections import deque
 from contextvars import ContextVar
-from dataclasses import fields, replace
+from dataclasses import fields
 from threading import Lock
 
 from . import library_catalog_wire, library_receipts, library_wire
@@ -17,7 +17,6 @@ from .connected_library_commands import BOARD_METADATA_EDITS, ConnectedCommands
 from .connected_library_records import ConnectedRecords
 from .connected_library_schema import initialize
 from .domain.catalog_library import CatalogOverlay, CatalogReview
-from .domain.connected_ownership import Ownership
 from .domain.library import LibraryCategory, LibraryError, LibraryItem
 from .domain.library_names import comparison_key, normalize_name
 from .domain.message import LogicalMessage, NoteMessage
@@ -218,6 +217,10 @@ class ConnectedLibraryRepository(CatalogRepository):
         def scoped(catalog):
             connection = catalog.connection
             catalog.records.product_scope = product
+            # Page and peer reads can run without a command. Bind the same
+            # effective groups before any metadata or mutation admission.
+            catalog.records.resolve_owner = access.owner
+            catalog.records.owner_scope = access.owners
             # These operations cannot modify Boards. Rotation sources are read
             # explicitly from main with a product and active-state predicate.
             # Other operations keep the scoped views and SQL write guards.
@@ -791,9 +794,6 @@ class ConnectedLibraryRepository(CatalogRepository):
 
     def query(self, access, request):
         def read(catalog):
-            if request["op"] == "get":
-                with catalog.records.board_detail_read_scope():
-                    return self._query(catalog, access, request)
             return self._query(catalog, access, request)
 
         product = request.get("product", _product_scope.get())
@@ -819,7 +819,7 @@ class ConnectedLibraryRepository(CatalogRepository):
                     metadata["revision"] = str(metadata["revision"])
                     metadata["can_move"] = access.decision("Recategorize", resource) == "Allowed"
                     if resource.kind == "LibraryItem":
-                        metadata["ownership"] = self._metadata(catalog, identity)
+                        metadata["ownership"] = catalog.records.ownership(identity).as_data()
                         metadata["catalog_asset_id"] = resource.catalog_asset
                     projected[identity] = metadata
                 if encode is not None:
@@ -838,7 +838,6 @@ class ConnectedLibraryRepository(CatalogRepository):
             def read_entry(identity):
                 return self._board_detail(
                     catalog,
-                    access,
                     identity,
                     resources[identity],
                     (savers.get(identity), deleters.get(identity)),
@@ -850,23 +849,16 @@ class ConnectedLibraryRepository(CatalogRepository):
                 generation=generation, entries=[read_entry(identity) for identity in identities]
             )
 
-    def _board_detail(self, catalog, access, identity, resource, attribution=None):
-        if identity in catalog._ranks:
+    def _board_detail(self, catalog, identity, resource, attribution=None):
+        """Encode a record admitted by view_board_metadata in this transaction."""
+        if resource.kind == "CatalogOriginal":
             return library_catalog_wire.original(
                 (catalog.catalog.asset(identity), catalog.get(identity)),
                 product=catalog.records.product_scope,
             )
         from .connected_board_deletions import read as read_deleter
         from .connected_board_savers import read
-        from .domain.connected_access import evaluate
 
-        if resource is None:
-            resource = catalog.records.resource(catalog, identity)
-        # Group linking must retain scalar saver/deleter display semantics.
-        resource = replace(resource, owner=access.owner(resource.owner))
-        allowed = evaluate(access.principal, "View", resource) == "Allowed"
-        if not allowed:
-            raise LibraryError("connected_unauthorized")
         item = catalog.records.item(identity)
         if attribution is None:
             saver = read(catalog.connection, identity)
@@ -876,16 +868,11 @@ class ConnectedLibraryRepository(CatalogRepository):
         return library_wire.item(item) | {
             "_last_saver": saver,
             "_deleter": deleter,
-            "ownership": self._metadata(catalog, identity),
+            "ownership": catalog.records.ownership(identity).as_data(),
             "is_original": False,
             "catalog_asset_id": resource.catalog_asset,
             "tags": list(item.tags.display) if resource.catalog_asset is None else [],
         }
-
-    @staticmethod
-    def _metadata(catalog, identity):
-        owner, creator, private, lineage = catalog.records.ownership(identity)
-        return Ownership(owner, creator, bool(private), lineage).as_data()
 
     def _query(self, catalog, access, request):
         op = request["op"]
@@ -969,13 +956,15 @@ class ConnectedLibraryRepository(CatalogRepository):
             )
         if op == "get":
             identity = request["identity"]
-            # Every request must pass View before checking a revision or reading its frame.
-            commands = ConnectedCommands(catalog, access, new_id=self.new_id, now=self.now)
-            resource, metadata = commands.view_board_metadata(identity)
-            expected_revision = request.get("expected_revision")
-            if expected_revision is not None and metadata["revision"] != expected_revision:
-                raise LibraryError("stale_revision")
-            return self._board_detail(catalog, access, identity, resource)
+            # Peer and receipt deltas enter here directly. Keep reuse inside the
+            # exact read, after any writes, and authorize before disclosing a revision.
+            with catalog.records.board_detail_read_scope():
+                commands = ConnectedCommands(catalog, access, new_id=self.new_id, now=self.now)
+                resource, metadata = commands.view_board_metadata(identity)
+                expected_revision = request.get("expected_revision")
+                if expected_revision is not None and metadata["revision"] != expected_revision:
+                    raise LibraryError("stale_revision")
+                return self._board_detail(catalog, identity, resource)
         if op == "get_category":
             category = catalog.records.category(request["identity"])
             return dict(id=category.id, name=category.name, revision=str(category.revision))

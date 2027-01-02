@@ -10,6 +10,7 @@ from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.library_names import comparison_key, recovery_name
 from custom_components.vestahome.library_database import LibraryStorageError
 from custom_components.vestahome.library_records import LibraryRecords, _name_probe_keys
+from tests import role_fixture
 from tests.test_connected_library import ConnectedLibraryFixture
 
 
@@ -140,7 +141,9 @@ class BoardRestoreSqlTests(ConnectedLibraryFixture, unittest.TestCase):
         board = self.deleted("Revoked original", True)
         envelope = self.reservation([board])
         value = self.roles.read()
-        self.roles.set_approval(value["revision"], "alice", False, before_commit=lambda: None)
+        role_fixture.set_approval(
+            self.roles, value["revision"], "alice", False, before_commit=lambda: None
+        )
         before = self.repository.database._path.read_bytes()
         with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
             self.request("alice", "execute", **envelope)

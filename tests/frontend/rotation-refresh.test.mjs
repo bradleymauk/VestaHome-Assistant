@@ -87,7 +87,7 @@ test('The unpaired Flagship Rotation tab opens the direct composer with native t
   const virtual={entry_id:'native-playground',name:'Playground',virtual:true};
   client.owned=false;state.requests.length=0;
   Object.assign(panel.workspace,{entryId:board.entry_id,capabilities:{boards:[virtual,board]},
-    session:{entryId:board.entry_id,canSend:true},draft:{message:()=>state.board}});
+    session:{entryId:board.entry_id,verifiedCurrent:true},draft:{message:()=>state.board}});
   for(const key of ['modeNow','new']){
     const control=recordNode('button');control.dataset[key]='';editor.host.append(control);
   }

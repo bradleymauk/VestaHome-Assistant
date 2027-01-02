@@ -6,6 +6,11 @@ import {boardRoute,selectedWorkspaceTarget} from './board-identity.js';
 import {observeSnapshot,noteSnapshotFrame,noteBoardIdentity} from './note-board-settings.js';
 import {draftBinding,restoreReconnectDraft} from './reconnect-draft.js';
 
+const unavailable=Object.freeze({ready:false,schedule:false,publish:false});
+export function canUseCurrent(source){
+  return Boolean(source.verifiedCurrent&&!source.busy&&!source.pendingPublication);
+}
+
 // Each observing surface owns one lifetime. The editor additionally supplies
 // publication authority and a draft-aware snapshot adapter. Read-only observers
 // never recover an original or borrow a draft from a different target.
@@ -25,8 +30,16 @@ export class BoardObservation {
   get stream(){return this.snapshotTransport?null:this.detached??this.workspace.session;}
   get visibleSnapshot(){return this.activeAdapter?this.activeAdapter.visibleSnapshot:this.snapshot;}
   get ready(){return this.snapshotTransport?Boolean(this.activeAdapter?.ready??this.watch):Boolean(this.stream?.ready);}
-  get busy(){return Boolean(this.activeAdapter?.pending||this.watch?.pending||this.stream?.busy);}
-  get readiness(){return this.bound?editorReadiness(this.stream,this.activeAdapter??this):editorReadiness(null);}
+  get busy(){return Boolean(this.activeAdapter?.busy||this.watch?.pending||this.stream?.busy);}
+  get readiness(){
+    // A retained frame can still be painted while a replacement read is pending.
+    if(!this.bound||this.watch?.pending||!this.current()||!editorAvailable(this.workspace._hass))return unavailable;
+    const source=this.stream??this.activeAdapter;
+    if(!(source?canUseCurrent(source):this.visibleSnapshot))return unavailable;
+    const publication=source?.publication;
+    const schedule=!publication?.needsBinding;
+    return {ready:true,schedule,publish:schedule&&(!publication||publication.available)};
+  }
   get status(){
     if(this.snapshotTransport)return this.visibleSnapshot?{stale:Boolean(this.activeAdapter?.currentReadFailed)}:null;
     return this.bound&&this.stream?.entryId===this.bound.entry_id?currentObservation(this.stream):null;
@@ -160,17 +173,6 @@ export function editorAvailable(hass){
   return hass?.user?.is_admin===true&&!!hass.connection&&hass.connection.connected!==false;
 }
 
-// A selected or borrowed native stream proves Current on its own. Only the
-// revisioned Playground has a separate visibility read and original.
-export function editorReadiness(stream,adapter=null){
-  const ready=stream?Boolean(stream.canSend):Boolean(adapter?.visibleSnapshot&&!adapter.currentReadFailed
-    &&!adapter.publishing&&!adapter.snapshotOriginal?.());
-  const publication=stream?.publication??adapter?.publication;
-  const schedule=ready&&!publication?.needsBinding;
-  const publish=schedule&&!adapter?.pending&&(!publication||publication.available);
-  return {ready,schedule,publish};
-}
-
 // Manage and publication reviews keep the exact selected binding. Even
 // returning to the same board cannot revive a retired review.
 export function captureEditorSession(workspace){
@@ -179,7 +181,7 @@ export function captureEditorSession(workspace){
   const binding=stream?.generation;
   const authority=captureBrowserAuthority(workspace._hass);
   return {note,draft,target,entry:owner?.stream?.entryId,stream:owner?.stream,
-    get readiness(){return this.current()&&owner?.readiness||editorReadiness(null);},
+    get readiness(){return this.current()&&owner?.readiness||unavailable;},
     current:()=>owner===workspace.selectedBoard&&draft===workspace.draft&&generation===owner?.generation
       &&stream===owner?.stream&&binding===stream?.generation&&authority(workspace._hass)&&key===draftBinding(owner?.target)
       &&owner?.canBrowse!==false&&(!note||note.canBrowse)&&(workspace.entryId??null)===(target?.entry_id??null)};
@@ -227,7 +229,7 @@ export function captureCurrentAdmission(owner,hass,getHass,authority=captureBrow
 // Approval applies to one immutable draft, binding and policy. A synchronous
 // UI callback can retire that review too, even after the dialog has closed.
 export async function publishBoardDraft(source,draft,strategy,tuning={}, {confirm,reviewCurrent=()=>true,prepare=null}={}){
-  if(!source.canSend||source.publication?.connected&&!prepare)return false;
+  if(!canUseCurrent(source)||source.publication?.connected&&!prepare)return false;
   const {generation,state,quietBlocked,values,product}=source;
   const {revision,savedBoardSource}=draft,frame=draft.message();
   const current=source.captureAdmission();
@@ -444,8 +446,8 @@ export class BoardSession {
   get pendingPublication(){
     return streamPermit(this.hass,this.publication?.board)?.operation??directPublication(this.hass,this.entryId,this.product).pending();
   }
-  get canSend() {
-    return this.ready && this.authority?.(this.hass) && this.connection?.connected !== false && !this.busy && !this.pendingPublication && currentReadSettled(this.state);
+  get verifiedCurrent() {
+    return this.ready && this.authority?.(this.hass) && this.connection?.connected !== false && currentReadSettled(this.state);
   }
   async refresh(confirmMissing=null,{cached=false}={}) {
     if (this.busy || !this.authority?.(this.hass) || this.connection?.connected === false) return false;

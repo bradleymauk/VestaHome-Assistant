@@ -119,7 +119,7 @@ class ConnectedRecords(LibraryRecords):
             categories[identity] = super().category_state(identity)
         return categories[identity]
 
-    def ownership(self, identity):
+    def ownership(self, identity) -> Ownership:
         cache = self._board_read_cache()
         if cache is not None and identity in cache.owners:
             return cache.owners[identity]
@@ -127,10 +127,10 @@ class ConnectedRecords(LibraryRecords):
             "SELECT owner_group,creator_computer,private,lineage FROM item_ownership WHERE id=?",
             (identity,),
         ).fetchone()
-        self._validated_ownership(row)
+        owner = self._validated_ownership(row)
         if cache is not None:
-            cache.owners[identity] = row
-        return row
+            cache.owners[identity] = owner
+        return owner
 
     @property
     def reviewed_edit(self):
@@ -144,13 +144,7 @@ class ConnectedRecords(LibraryRecords):
         if cache.target is None:
             target = self.read_board_edit(identity)
             cache.target = target
-            owner = target.ownership
-            cache.owners[identity] = (
-                owner.owner_group,
-                owner.creator_computer,
-                int(owner.private),
-                owner.lineage,
-            )
+            cache.owners[identity] = target.ownership
             cache.categories[target.metadata["category_id"]] = target.category
         if identity != cache.target.metadata["id"]:
             return super().item_metadata(identity)
@@ -227,10 +221,16 @@ class ConnectedRecords(LibraryRecords):
         except ValueError, TypeError:
             raise LibraryStorageError("invalid_library_store") from None
 
-    def assign(self, item, owner, creator, private, lineage=None):
+    def assign(self, item, ownership: Ownership):
         self.connection.execute(
             "INSERT INTO main.item_ownership VALUES (?,?,?,?,?)",
-            (item.id, owner, creator, int(private), lineage or item.id),
+            (
+                item.id,
+                ownership.owner_group,
+                ownership.creator_computer,
+                int(ownership.private),
+                ownership.lineage,
+            ),
         )
 
     def transfer(self, item, owner, creator, lineage):
@@ -282,15 +282,15 @@ class ConnectedRecords(LibraryRecords):
         ), metadata
 
     def _item_resource(self, catalog, identity, trashed, *, metadata_only=False):
-        owner, _creator, private, _lineage = self.ownership(identity)
+        ownership = self.ownership(identity)
         linked = catalog.linked(identity, metadata_only=metadata_only)
-        return self.saved_resource(owner, private, trashed, linked.original_id if linked else None)
+        return self.saved_resource(ownership, trashed, linked.original_id if linked else None)
 
-    def saved_resource(self, owner, private, trashed, original_id):
+    def saved_resource(self, ownership: Ownership, trashed, original_id):
         return Resource(
             "LibraryItem",
-            self.resolve_owner(owner),
-            bool(private),
+            self.resolve_owner(ownership.owner_group),
+            ownership.private,
             trashed,
             original_id,
         )
@@ -373,10 +373,11 @@ class ConnectedRecords(LibraryRecords):
             raise LibraryError("stale_revision")
         if type(private) is not bool:
             raise LibraryError("invalid_operation")
-        _owner, _creator, current, lineage = self.ownership(identity)
-        if current == int(private):
+        ownership = self.ownership(identity)
+        if ownership.private == private:
             return item
         if private and not item.trashed:
+            lineage = ownership.lineage
             for (identity,) in self.connection.execute(
                 "SELECT i.id FROM items i JOIN item_ownership o ON o.id=i.id "
                 "WHERE o.lineage=? AND i.id=? AND i.trashed=1 AND o.private=0",
@@ -402,6 +403,6 @@ class ConnectedRecords(LibraryRecords):
         if private:
             from .rotation_records import source_became_private
 
-            source_became_private(self, identity, _owner)
+            source_became_private(self, identity, ownership.owner_group)
         self.changed = True
         return self.item(identity)

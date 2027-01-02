@@ -2,7 +2,7 @@ import test from 'node:test';
 import {browserUser} from './library-session.mjs';
 import assert from 'node:assert/strict';
 import { Draft } from '../../custom_components/vestahome/frontend/editor.js';
-import { BoardSession,publishBoardDraft } from '../../custom_components/vestahome/frontend/session.js';
+import { BoardSession,canUseCurrent,publishBoardDraft } from '../../custom_components/vestahome/frontend/session.js';
 
 const values=new Set(['Blank','A']);
 const draft=()=>new Draft({'A':'A'});
@@ -33,10 +33,10 @@ test('First accepted state clears obsolete setup availability notices while pres
 
 test('ordered events, malformed content and terminal closure gate sending',async()=>{
   const f=fake(), session=new BoardSession(()=>{});await session.connect(f.hass,'board',values);
-  f.callbacks[0]({sequence:2,state:state()}); assert.ok(session.canSend);
-  f.callbacks[0]({sequence:1,state:{current:null}});assert.ok(session.canSend);
+  f.callbacks[0]({sequence:2,state:state()}); assert.ok(canUseCurrent(session));
+  f.callbacks[0]({sequence:1,state:{current:null}});assert.ok(canUseCurrent(session));
   f.callbacks[0]({sequence:3,state:{current:null}});assert.equal(session.ready,false);
-  f.callbacks[0]({closed:true});assert.equal(session.canSend,false);session.disconnect();
+  f.callbacks[0]({closed:true});assert.equal(canUseCurrent(session),false);session.disconnect();
 });
 
 test('Terminal closure retires its callback and releases a late subscription without replay',async()=>{
@@ -44,7 +44,7 @@ test('Terminal closure retires its callback and releases a late subscription wit
   f.hass.connection.subscribeMessage=async cb=>{f.callbacks.push(cb);return held.promise;};
   const session=new BoardSession(()=>{}),connecting=session.connect(f.hass,'board',values);
   f.callbacks[0]({closed:true,code:'unauthorized'});f.callbacks[0]({sequence:1,state:state()});
-  assert.equal(session.ready,false);assert.equal(session.canSend,false);
+  assert.equal(session.ready,false);assert.equal(canUseCurrent(session),false);
   held.resolve(()=>disposed++);await connecting;assert.equal(disposed,1);assert.deepEqual(f.commands,[]);session.disconnect();
 });
 
@@ -62,7 +62,7 @@ test('Restart keeps reconnect visible across a failed subscription and resumes o
   try{
     await session.connect(f.hass,'board',values);f.callbacks[0]({sequence:1,state:state()});
     f.handlers.get('disconnected')();
-    assert.equal(session.reconnecting,true);assert.equal(session.canSend,false);
+    assert.equal(session.reconnecting,true);assert.equal(canUseCurrent(session),false);
     f.hass.connection.subscribeMessage=async()=>{throw Error('Home Assistant still starting');};
     f.handlers.get('ready')();await Promise.resolve();
     assert.equal(session.reconnecting,true);assert.equal(timers[0].delay,1000);
@@ -95,7 +95,7 @@ for(const product of ['Note','Flagship'])for(const permits of [false,true]){
       await session.connect(f.hass,'board',values,{product});
       for(const change of [{publish_status:'sending'},{readback_status:'pending'}]){
         emit({publish_status:'delivery_uncertain'});
-        assert.equal(session.canSend,true);
+        assert.equal(canUseCurrent(session),true);
         const confirm=review=>{
           assert.equal(review.uncertain,true);
           confirmations++;
@@ -103,7 +103,7 @@ for(const product of ['Note','Flagship'])for(const permits of [false,true]){
           return true;
         };
         assert.equal(await publishBoardDraft(session,editor,'',{}, {confirm,prepare}),false);
-        assert.equal(session.canSend,false);
+        assert.equal(canUseCurrent(session),false);
         assert.equal(await publishBoardDraft(session,editor,'',{}, {confirm,prepare}),false);
       }
       assert.equal(confirmations,2);
@@ -142,7 +142,7 @@ test('A stream cannot repaint after an administrator change on the same HA facad
   f.hass.user.id='another-admin';
   f.callbacks[0]({sequence:2,state:state()});
   assert.equal(session.state,null);
-  assert.equal(session.canSend,false);
+  assert.equal(canUseCurrent(session),false);
   session.disconnect();
 });
 
@@ -240,12 +240,12 @@ test('A send retired by stream loss leaves the reconnect notice and releases its
     await sending;
     assert.match(session.notice,/Connection lost/);
     assert.equal(session.busy,false);
-    assert.equal(session.canSend,false);
+    assert.equal(canUseCurrent(session),false);
     assert.equal(f.commands.length,1);
     f.hass.connection.connected=true;
     f.handlers.get('ready')();
     f.callbacks[1]({sequence:1,state:state()});
-    assert.equal(session.canSend,false);
+    assert.equal(canUseCurrent(session),false);
     assert.equal(f.commands.length,1);
     const operation=f.commands[0].operation;
     f.hass.callWS=async command=>{
@@ -253,7 +253,7 @@ test('A send retired by stream loss leaves the reconnect notice and releases its
       return command.operation?{operation,entry_id:'board',state:'published'}:state();
     };
     assert.equal(await session.refresh(),true);
-    assert.equal(session.canSend,true);
+    assert.equal(canUseCurrent(session),true);
     assert.deepEqual(f.commands.map(c=>c.type),['vestahome/send','vestahome/current','vestahome/refresh']);
     assert.equal(f.commands[1].operation,operation);
   }finally{session.disconnect();}
@@ -269,7 +269,7 @@ for(const virtual of [false,true])test('A lost direct reply on reload checks one
     first.disconnect();
     await reopened.connect(f.hass,'board',values);
     f.callbacks[1]({sequence:1,state:{...state(),virtual}});
-    assert.equal(reopened.canSend,false);
+    assert.equal(canUseCurrent(reopened),false);
     const {operation}=f.commands[0];
     assert.equal(reopened.pendingPublication,operation);
     f.hass.callWS=async command=>{
@@ -277,7 +277,7 @@ for(const virtual of [false,true])test('A lost direct reply on reload checks one
       return command.operation?{operation,entry_id:'board',state:'published'}:{...state(),virtual};
     };
     assert.ok(await reopened.refresh());
-    assert.equal(reopened.canSend,true);
+    assert.equal(canUseCurrent(reopened),true);
     assert.deepEqual(f.commands.map(c=>c.type),['vestahome/send','vestahome/current','vestahome/refresh']);
     assert.equal(f.commands[1].operation,operation);
   }finally{first.disconnect();reopened.disconnect();}
@@ -294,9 +294,9 @@ test('Matching Current cannot retire an uncertain original without review and a 
     };
     await publishBoardDraft(session,draft(),'');
     assert.equal(await session.refresh(async()=>false),false);
-    assert.equal(session.canSend,false);
+    assert.equal(canUseCurrent(session),false);
     assert.ok(await session.refresh(async()=>true));
-    assert.equal(session.canSend,true);
+    assert.equal(canUseCurrent(session),true);
     assert.equal(f.commands.filter(c=>c.type==='vestahome/send').length,1);
     assert.deepEqual(f.commands.filter(c=>c.type==='vestahome/current').map(c=>c.operation),Array(3).fill(f.commands[0].operation));
   }finally{session.disconnect();}

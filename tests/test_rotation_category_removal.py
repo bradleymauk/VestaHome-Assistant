@@ -18,6 +18,7 @@ from custom_components.vestahome.domain.rotation_sources import BLANK_SOURCE_ID
 from custom_components.vestahome.domain.rotations import BoardRotation, RotationEntry
 from custom_components.vestahome.domain.saved_rotation import ROOT_ID
 from custom_components.vestahome.library_database import LibraryStorageError
+from tests import role_fixture
 from tests.test_connected_library import ConnectedLibraryFixture
 
 
@@ -320,7 +321,9 @@ class RotationCategoryRemovalTests(ConnectedLibraryFixture, unittest.TestCase):
             value = self.roles.read()
             group = value["computers"]["alice"]["group"]
             role = "Admin" if value["groups"][group] == "User" else "User"
-            self.roles.set_role(value["revision"], group, role, before_commit=lambda: None)
+            role_fixture.set_role(
+                self.roles, value["revision"], group, role, before_commit=lambda: None
+            )
 
         for product in ("Flagship", "Note"):
             board = self.create_product_board("alice", "Before", product)["id"]

@@ -178,40 +178,6 @@ class LibraryHost:
         self.scheduler.start_rotation = self.connected_rotations.start_scheduled
         self.scheduler.rotation_tick = self.connected_rotations.tick
 
-    async def async_attach_board_provisioning(self, store, available_native, admission):
-        """Explicit trusted composition of an existing private participant; never initialize or infer bindings."""
-        from .board_provisioning_host import BoardProvisioningHost
-        from .domain.shared_settings import SharedSettingsError
-        from .gateway_board_provisioning import BoardProvisioningGateway
-
-        settings = self.shared_settings
-        if (
-            self._stop_task is not None
-            or self.board_provisioning is not None
-            or settings is None
-            or settings.host.store.context != store.context
-        ):
-            raise SharedSettingsError("board_provisioning_unavailable")
-        host = BoardProvisioningHost(store, self._executor)
-        try:
-            await host.load_bindings(frozenset(available_native), admission)
-            admission()
-            if (
-                self._stop_task is not None
-                or self.shared_settings is not settings
-                or self.board_provisioning is not None
-            ):
-                raise SharedSettingsError("board_provisioning_unavailable")
-            settings.bindings = host.current_bindings
-            self.board_provisioning = BoardProvisioningGateway(host)
-        except BaseException:
-            await host.stop()
-            raise
-
-    async def async_apply_shared_board(self, hass, target, admission):
-        """Explicit trusted entry; caller supplies fresh principal/per-board admission."""
-        return await self.board_configuration.apply(hass, target, admission)
-
     async def async_start(self):
         """A Library admission failure must not disable unrelated board features."""
         from .setup_diagnostics import library_setup_stage as setup_stage

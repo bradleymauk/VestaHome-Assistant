@@ -20,8 +20,8 @@ def is_current_target(lookup, entry, coordinator, product):
     )
 
 
-def capture_native_target(hass, entry_id, entry, coordinator, product, lookup, *, writing):
-    """Hold one native binding across delivery or an exact-original lookup."""
+def capture_native_target(hass, entry_id, entry, coordinator, product, lookup, *, writing=False):
+    """Report a retained binding's terminal error, or None while it remains usable."""
     from .board_settings_host import board_visibility_stamp, board_visible
 
     if entry is None:
@@ -30,26 +30,35 @@ def capture_native_target(hass, entry_id, entry, coordinator, product, lookup, *
         # A commit can advance its own revision. A retained read cannot adopt
         # a superseding hide/show, even for a recovered terminal receipt.
         epoch = coordinator.target_presentation_epoch
-        return lambda: (
-            entry_id == TARGET_ID
-            and product == "Note"
-            and hass.data.get(STORAGE_KEY) is coordinator
-            and (writing or coordinator.target_presentation_epoch == epoch)
-        )
+
+        def snapshot_error():
+            if (
+                entry_id != TARGET_ID
+                or product != "Note"
+                or hass.data.get(STORAGE_KEY) is not coordinator
+                or not writing
+                and coordinator.target_presentation_epoch != epoch
+            ):
+                return "board_unavailable"
+            return None
+
+        return snapshot_error
 
     stamp = board_visibility_stamp(hass, entry_id)
     virtual = getattr(coordinator, "virtual", False)
 
-    def current():
-        return (
-            entry.entry_id == entry_id
-            and is_current_target(lookup, entry, coordinator, product)
-            and getattr(coordinator, "virtual", False) == virtual
-            and board_visible(hass, entry_id)
-            and board_visibility_stamp(hass, entry_id) == stamp
-        )
+    def error():
+        if (
+            entry.entry_id != entry_id
+            or not is_current_target(lookup, entry, coordinator, product)
+            or getattr(coordinator, "virtual", False) != virtual
+        ):
+            return "board_unavailable"
+        if not board_visible(hass, entry_id) or board_visibility_stamp(hass, entry_id) != stamp:
+            return "board_visibility_changed"
+        return None
 
-    return current
+    return error
 
 
 def capture_native_publication_context(hass, *, standalone_only=False, reading=False):
@@ -142,14 +151,14 @@ async def native_request(
     owner, execution, current = capture_native_publication_context(
         hass, standalone_only=browser, reading=browser and not writing
     )
-    target_current = capture_native_target(
+    target_error = capture_native_target(
         hass, entry_id, entry, coordinator, product, lookup, writing=writing
     )
 
     def check_target():
         authorize(execution)
         current()
-        if not target_current():
+        if target_error():
             raise LibraryError("target_unavailable")
 
     check_target()

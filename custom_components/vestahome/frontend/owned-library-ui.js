@@ -1,4 +1,5 @@
 import {libraryRecoveryClient} from './record-read-scope.js';
+import {isPrivateRecord} from './record-row.js';
 import {dialogChrome,confirmDialogOnEnter} from './dialog-chrome.js';
 import {BOARD_LABELS,UI_LABELS,OVERWRITE_PREVIOUS_CONTENTS,savedBoardDeletePrompt,permanentBoardDeletePrompt,permanentRotationDeletePrompt} from './board-labels.js';
 import {ownsPreparedReview} from './owned-library-writer.js';
@@ -113,7 +114,6 @@ export function installOwnedLibraryWrites(panel){
   return {
     confirmPurge,reviewCurrent,confirmLibraryReview,
     confirmOverwrite:(name,before,after)=>show(`${name}:`,before,after,false,[],[],null,true),
-    confirmCurrentReview:(message='Acknowledge the original outcome after reviewing the current Library. This will not resend the action.')=>show(message,null,null,true),
     cancel(){finish(false);},
     sync(){
       for(const button of reviewButtons){button.hidden=!unknownLibraryOriginal(libraryRecoveryClient(panel));button.disabled=panel.working;}
@@ -132,7 +132,7 @@ export function renderOriginalReview(host,review,paint){
   for(const item of [...review.items,...review.rotations]){
     const row=document.createElement('details'),title=document.createElement('summary');
     title.textContent=[item.product,item.name,item.trashed||item.hidden||item.purged?'Deleted':'Saved',
-      item.categoryName,item.private||item.ownership?.private?'Private':null,...(item.tags??[]).map(tag=>'#'+tag)].filter(Boolean).join(' · ');
+      item.categoryName,isPrivateRecord(item)?'Private':null,...(item.tags??[]).map(tag=>'#'+tag)].filter(Boolean).join(' · ');
     row.append(title);
     row.addEventListener('toggle',()=>{
       if(!row.open){row.replaceChildren(title);return;}

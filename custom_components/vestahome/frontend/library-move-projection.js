@@ -8,12 +8,18 @@ export function onlyLibraryMovesSince(policy,kind,generation){
   return stamp(floor)&&stamp(head)&&stamp(generation)&&BigInt(floor)<=BigInt(generation)&&BigInt(generation)<BigInt(head);
 }
 
-export const libraryMoveFloor=(product,kind)=>product==='Note'
-  ?kind==='rotations'?'note_rotations':'notes'
-  :kind;
+const moveFloors={
+  Flagship:{boards:'boards',rotations:'rotations',renames:'board_renames',edits:'board_edits',changes:'rotation_changes'},
+  Note:{boards:'notes',rotations:'note_rotations',renames:'note_renames',edits:'note_edits',changes:'note_rotation_changes'},
+};
+export const libraryMoveFloor=(product,kind)=>moveFloors[product??'Flagship']?.[kind];
 
-export const libraryBoardEditFloor=product=>product==='Note'?'note_edits':'board_edits';
-export const libraryRotationChangeFloor=product=>product==='Note'?'note_rotation_changes':'rotation_changes';
+// A Rotation move anywhere leaves Board frames intact. Board moves need
+// fresh point evidence even when a product's page might be unaffected.
+export function previewPolicyAllowsProgress(policy,generation,{freshPoint=false}={}){
+  return policy.generation===generation||Object.values(moveFloors).some(floors=>
+    onlyLibraryMovesSince(policy,floors.rotations,generation)||freshPoint&&onlyLibraryMovesSince(policy,floors.boards,generation));
+}
 
 function matchesPeerDelta(delta,base,policy){
   return delta?.format===1&&delta.collection===policy.collection

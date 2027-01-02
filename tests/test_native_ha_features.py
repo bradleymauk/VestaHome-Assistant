@@ -511,6 +511,31 @@ class NativeActionTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(LibraryError):
             await self.run_call(self.call("refresh_board"))
 
+    async def test_refresh_requires_one_visible_binding_through_readback(self):
+        for product, virtual in (("Flagship", True), ("Flagship", False), ("Note", False)):
+            with self.subTest(product=product, virtual=virtual):
+                self.board.product, self.board.virtual = product, virtual
+                transaction = NS(hiding={"native"}, visibility_generation={})
+                self.hass.data["vestahome_board_settings"] = NS(
+                    state=NS(is_visible=lambda _: True), management=NS(transaction=transaction)
+                )
+                refresh = self.board.async_request_refresh = AsyncMock()
+                with self.assertRaises(LibraryError):
+                    await self.run_call(self.call("refresh_board"))
+                refresh.assert_not_awaited()
+                transaction.hiding.clear()
+                generations = transaction.visibility_generation
+                refresh.side_effect = lambda stamps=generations: stamps.update(native=2)
+                with self.assertRaises(LibraryError):
+                    await self.run_call(self.call("refresh_board"))
+                refresh.assert_awaited_once()
+                refresh.side_effect = None
+                result = await self.run_call(self.call("refresh_board"))
+                self.assertEqual(result["outcome"], "refreshed")
+                refresh.side_effect = lambda: setattr(self, "entry", NS(entry_id="native"))
+                with self.assertRaises(LibraryError):
+                    await self.run_call(self.call("refresh_board"))
+
     async def test_schedule_read_projects_metadata_and_drops_private_source(self):
         entries = [
             dict(job(), message="PRIVATE CONTENT", options={}),
@@ -732,7 +757,11 @@ class NativeDeviceTriggerTests(NativeDeviceFixture, unittest.IsolatedAsyncioTest
             return response["outcome"]
 
         sibling = devices[NOTE_HISTORY_TARGET]
-        self.assertEqual(await refresh(device_id=sibling.id), "refreshed")
+        with patch(
+            "custom_components.vestahome.board_settings_host.board_visible", return_value=False
+        ):
+            self.assertEqual(await refresh(device_id=devices[entry.entry_id].id), "blocked")
+            self.assertEqual(await refresh(device_id=sibling.id), "refreshed")
         read.assert_awaited_once()
         read_primary.assert_not_awaited()
         self.assertEqual(await refresh(device_id=devices[entry.entry_id].id), "refreshed")

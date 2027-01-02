@@ -714,7 +714,7 @@ def _visible_active_board_rows(catalog, access, identities):
     return rows
 
 
-def _visible_entries(repository, catalog, access, identities, *, command="peer"):
+def _visible_entries(repository, catalog, access, identities):
     condition, parameters = item_visibility(access)
     entries = []
     for identity, revision in identities.items():
@@ -726,7 +726,7 @@ def _visible_entries(repository, catalog, access, identities, *, command="peer")
                 raise LibraryError("item_missing")
             if not visible[0]:
                 continue
-        entries.append(_entry(repository, catalog, access, command, identity, revision))
+        entries.append(_entry(repository, catalog, access, "peer", identity, revision))
     return entries
 
 
@@ -860,18 +860,17 @@ def _rotation_rows(catalog, access, references):
     return rows
 
 
-def _entry(repository, catalog, access, command, identity, revision, *, position=None):
+def _entry(repository, catalog, access, command, identity, revision):
     entry = repository._query(catalog, access, dict(op="get", identity=identity, presentation=True))
     if entry["revision"] != str(revision):
         raise LibraryError("stale_revision")
     original = entry["is_original"]
     deleted = entry["hidden"] if original else entry["trashed"]
-    entry["tags"] = [] if original else list(catalog.records.item(identity).tags.display)
+    if original:
+        entry["tags"] = []
     if command in {"move", "move_original"}:
         del entry["message"]
-    entry["position"] = (
-        _position(catalog, access, identity, original, deleted) if position is None else position
-    )
+    entry["position"] = _position(catalog, access, identity, original, deleted)
     return entry
 
 
@@ -883,9 +882,7 @@ def _edited_board(catalog, access, identity, revision):
     entry = row.metadata
     if entry["revision"] != revision or entry["trashed"] or row.original_id is not None:
         raise LibraryError("stale_revision")
-    resource = catalog.records.saved_resource(
-        row.ownership.owner_group, row.ownership.private, False, None
-    )
+    resource = catalog.records.saved_resource(row.ownership, False, None)
     if access.decision("View", resource) != "Allowed":
         raise LibraryError("connected_unauthorized")
     rank = entry.pop("order")

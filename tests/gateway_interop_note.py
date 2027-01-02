@@ -13,6 +13,7 @@ from custom_components.vestahome.library_installation import InstallationReposit
 from custom_components.vestahome.note_history_store import open_installed_note
 from custom_components.vestahome.note_playground import TARGET_ID
 from custom_components.vestahome.schedule_store import ScheduleStore
+from tests import role_fixture
 from tests.schedule_due_fixture import review_due, target_change
 from tests.test_note_playground import frame_with
 
@@ -111,7 +112,9 @@ async def step(peer, operation):
         def grant():
             value = roles.read()
             group = value["computers"]["client-a"]["group"]
-            roles.set_role(value["revision"], group, "Admin", before_commit=lambda: None)
+            role_fixture.set_role(
+                roles, value["revision"], group, "Admin", before_commit=lambda: None
+            )
 
         await peer.fixture.execute(grant)
         return {"role": "Admin"}

@@ -156,6 +156,13 @@ binding can return a hidden Note revision. Both that reply and native hidden
 Note reads substitute a blank frame and omit the profile. Exact original
 review can settle a receipt without restoring content or dispatching a send.
 
+Panel Current reads, subscriptions and explicit refreshes from the panel,
+HA services and automations capture the same entry, coordinator, product,
+delivery and visibility generation. Hiding and showing a board retires an
+earlier read. Replacing the entry closes a subscription as unavailable.
+A virtual sibling has its own visibility and uses the primary entry only for
+routing. Caller authorization and publication-original access remain separate.
+
 History reads metadata, actor evidence and the typed envelope marker in
 one bounded query. The digest preserves sequence order for metadata and
 ID order for actor and product evidence. Only a detail request loads the
@@ -410,6 +417,21 @@ distinguishes user-only, originals-inclusive and recent ordering independently
 of product. Reject a mismatched scope before reading more rows. Category
 counts ride the same verified generation as their item window, and frame
 previews remain bounded and permission-checked separately.
+
+The authorized transaction binds the actor's effective groups before any
+page, point, peer edit, or mutation reads a saved Board. A linked group can
+therefore receive its own private edits without changing the stored creator
+or lineage. Permission checks use validated ownership and catalog links
+before the response is encoded. Flagship pages carry ownership for the
+desktop's independent access check. Note permission pages carry only the
+privacy flag alongside action rights and the original marker. A Note
+user-only page without permissions omits all three. Exact saved Board
+details retain ownership for either product. Compact edit and lifecycle
+deltas retain their narrower fields and never replace original lookup.
+Full peer and receipt rows reuse the exact read's ownership and tags.
+Each request reads fresh evidence, including after a write in the same
+transaction. Original assets and linked replacements expose no tags.
+
 Rotation execution uses indexed status and UTC start-time columns generated
 from the retained run on its existing SQLite write. Recent-run browsing,
 capacity, startup interruption, and terminal retention use those columns.
@@ -5758,11 +5780,12 @@ receipt database, or operator backup option. See [CONTENT_BACKUP.md](CONTENT_BAC
 
 ## HA-002 bounded send backend
 
-`async_send_message` accepts an immutable logical message and optional transition
-parameters; `_protocol.encode_message` owns private native translation using the
-authenticated Local API vocabulary. All 132 cells are validated before any HTTP
-request. Heart/Filled and non-message/native-matrix public inputs fail, rather
-than being substituted. Six published strategy names are admitted. Optional step
+`connection.async_publish_message` accepts an immutable logical message and
+optional transition parameters. `_protocol.publication_payload` owns the typed
+translation using the authenticated Local API vocabulary. It validates all
+132 Flagship or 45 Note cells before allocating a session. Unsupported values
+and non-message/native-matrix public inputs fail. Six published strategy names
+are admitted. Optional step
 size is a positive exact integer; interval is non-negative and zero is omitted as
 in Windows. Booleans/fractions and options without a strategy fail. The signed-
 32-bit option ceiling is local defensive policy, not a published firmware limit.

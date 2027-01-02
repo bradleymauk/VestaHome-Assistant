@@ -18,6 +18,7 @@ from custom_components.vestahome.domain.saved_rotation import ROOT_ID
 from custom_components.vestahome.library_records import LibraryRecords
 from custom_components.vestahome.note_history_store import NoteHistoryStore
 from custom_components.vestahome.note_playground import NotePlayground
+from tests import role_fixture
 from tests import test_connected_scheduling as fixture
 from tests.test_connected_library import ConnectedLibraryFixture, live
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
@@ -206,7 +207,9 @@ class SchedulePrivacyReviewTests(ConnectedLibraryFixture, unittest.IsolatedAsync
 
         def revoke(*args):
             result = read(*args)
-            self.roles.set_approval(self.roles.read()["revision"], "bob", False, before_commit=live)
+            role_fixture.set_approval(
+                self.roles, self.roles.read()["revision"], "bob", False, before_commit=live
+            )
             return result
 
         with (

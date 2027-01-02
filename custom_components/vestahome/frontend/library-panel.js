@@ -16,7 +16,8 @@ import {beginLibraryTiming,beginLibraryReadyTiming,libraryPaintTiming,measureLib
 import {beginWorkflowTiming} from './workflow-timing.js';
 import {CarouselMutations} from './carousel-mutations.js';
 import {LibraryMoveBenchmark,moveBenchmarkEnabled} from './library-move-benchmark.js';
-import {LibraryMoveProjection,onlyLibraryMovesSince,captureBoardPage,boardCursorScope,sameBoardCursor} from './library-move-projection.js';
+import {LibraryMoveProjection,libraryMoveFloor,onlyLibraryMovesSince,captureBoardPage,boardCursorScope,sameBoardCursor} from './library-move-projection.js';
+import {isPrivateRecord} from './record-row.js';
 import {boardCategoryProjection} from './category-delta.js';
 import {RotationEditor} from './rotation-editor.js';
 import {LibraryRecordRotations} from './library-record-rotations.js';
@@ -1524,8 +1525,8 @@ export class LibraryPanel {
         ||rotationBrowse&&this.canBrowseSavedMove):this.working))return;
     if(this.recordRotations?.section==='rotations'&&this.recordRotations.active()){
       const generation=this.recordRotations.scope?.generation;
-      const moveOnly=onlyLibraryMovesSince(observedPolicy,'boards',generation)
-        ||onlyLibraryMovesSince(observedPolicy,'rotations',generation);
+      const moveOnly=['boards','rotations'].some(kind=>
+        onlyLibraryMovesSince(observedPolicy,libraryMoveFloor(this.client.product,kind),generation));
       await this.recordRotations.refreshVisibleCatalog({moveOnly});
       this.watchOwnedLibrary();
       return;
@@ -1549,7 +1550,7 @@ export class LibraryPanel {
           return;
         }
         const rotationGeneration=this.rotation?.browser?.verified?.generation;
-        if(rotationBrowse&&(move||onlyLibraryMovesSince(observedPolicy,'rotations',rotationGeneration))){
+        if(rotationBrowse&&(move||onlyLibraryMovesSince(observedPolicy,libraryMoveFloor(this.client.product,'rotations'),rotationGeneration))){
           await this.rotation.refreshRotationBrowse();
           valid();
           if(this.rotation.browser.authorized()&&this.rotation.navigation.generation!==scope.generation)
@@ -1605,7 +1606,7 @@ export class LibraryPanel {
       &&(!this.rotation?.active||this.rotation.boardsNav?.open&&!this.rotation.saved);
     const records=['saved','deleted'].includes(this.view);
     if(next.collection!==base.collection||next.policyRevision!==base.policyRevision)return false;
-    if(observedPolicy?(observedPolicy.generation!==next.generation||!onlyLibraryMovesSince(observedPolicy,'rotations',base.generation))
+    if(observedPolicy?(observedPolicy.generation!==next.generation||!onlyLibraryMovesSince(observedPolicy,libraryMoveFloor(this.client.product,'rotations'),base.generation))
       :BigInt(next.generation)!==BigInt(base.generation)+1n)return false;
     if(!captureBoardPage(this,base,{gallery,records})?.(next.generation))return false;
     this.watchOwnedLibrary();
@@ -1613,11 +1614,10 @@ export class LibraryPanel {
   }
   preparePeerBoardUpdate(scope,policy,valid,selected,refill=()=>null,rotationBoardPicker=false){
     const isBoardsView=this.view==='boards',trashed=this.view==='deleted',usersOnly=this.view==='saved';
-    const rename=onlyLibraryMovesSince(policy,'board_renames',scope.generation);
     return reconcileBoardWindow({
       client:this.client,scope,policy,check:valid,categories:this.categoryPage,category:scope.category_id,savedId:this.savedId,
-      trashed,usersOnly:rename?undefined:usersOnly,cursors:[this.itemPageAnchor,this.itemNext,this.itemPrevious],
-      canProject:!(isBoardsView&&this.rotation?.active&&!this.rotation.boardsNav?.open||this.inlineSaved)
+      trashed,cursors:[this.itemPageAnchor,this.itemNext,this.itemPrevious],
+      canProject:rename=>!(isBoardsView&&this.rotation?.active&&!this.rotation.boardsNav?.open||this.inlineSaved)
         &&(rename||Boolean(scope.users_only)===usersOnly&&Boolean(this.categoryUsersOnly)===usersOnly),
       rows:changes=>this.peerBoardRows(changes,scope),
       advance:()=>this.advanceUnchangedBoardPage(
@@ -1633,7 +1633,9 @@ export class LibraryPanel {
   preparePeerPresentation(scope,policy,selected,next,rebased,delta){
     const isBoardsView=this.view==='boards',generation=policy.generation;
     const [cursor,next_cursor,previous_cursor]=rebased;
-    const page={generation,entries:next.entries,next_cursor,previous_cursor};
+    // Keep the admitted rail's scope when replacing the page with peer metadata.
+    const {product,policy_revision}=next.categories;
+    const page={generation,entries:next.entries,next_cursor,previous_cursor,product,policy_revision};
     const before=selected&&this.pageEntries.find(row=>row.id===selected.id);
     const after=before&&next.entries.find(row=>row.id===before.id);
     // The verified metadata interval proves that an already admitted frame remains exact.
@@ -2922,7 +2924,7 @@ export class LibraryPanel {
       else appendAuthorPreview(visual,item,{date:item.captured_utc,dateForUnknown:true});
     }
     if(label.textContent!==libraryDisplayName(item))label.textContent=libraryDisplayName(item);
-    paintBoardStatuses(badges,{isPrivate:item.ownership?.private===true,synced:this.client.owned,pending:this.client.unresolved});
+    paintBoardStatuses(badges,{isPrivate:isPrivateRecord(item),synced:this.client.owned,pending:this.client.unresolved});
     if(!retained)button.replaceChildren(visual,label,badges);
     return {...record,cells,display,context,revision:item.revision,original:item.is_original,variant:this.workspace.specialBit,renderer:this.renderer,origin};
   }

@@ -821,7 +821,7 @@ test('Pending inline scheduling keeps focus in the date and time controls',()=>{
   const calendar={focus(){root.activeElement=this;}},refresh={focus(){root.activeElement=this;}};
   const schedulePanel=Object.assign(Object.create(SchedulePanel.prototype),{workspace,scheduledMode:true,working:true,client:{}});
   Object.assign(workspace,{send,picker,entryId:'desk',capabilities:{boards:[{entry_id:'desk'}]},
-    session:{canSend:true},selectedBoard:{readiness:{schedule:true}},schedulePanel,
+    session:{},selectedBoard:{readiness:{schedule:true}},schedulePanel,
     syncWorkspaceError(){},renderPreview(){}});
 
   workspace.update();
@@ -835,7 +835,7 @@ test('Pending inline scheduling keeps focus in the date and time controls',()=>{
   assert.equal(root.activeElement,other);
 
   workspace.schedulePanel.scheduledMode=false;
-  workspace.session.canSend=false;
+  workspace.selectedBoard.readiness.publish=false;
   root.activeElement=send;
   workspace.update();
   assert.equal(root.activeElement,refresh);

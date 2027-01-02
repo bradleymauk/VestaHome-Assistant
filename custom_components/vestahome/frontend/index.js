@@ -201,9 +201,6 @@ class VestaHomeWorkspace extends VestaHomeView {
   }
 
   confirmMissingOriginal(owner,review){
-    if(owner.snapshotTransport)return this.libraryPanel.ownedUi.confirmCurrentReview(
-      'Acknowledge the unknown publication outcome after reviewing the current Note. This will not resend the draft.',
-    );
     const target=owner.target;
     return this.showWorkspacePublicationReview({
       title:'Acknowledge the original publication?',

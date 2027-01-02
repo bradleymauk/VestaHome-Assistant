@@ -6,7 +6,6 @@ from .domain.rotation_sources import is_blank_source
 
 
 def project(catalog, access, definition, cache):
-    catalog.records.resolve_owner = access.owner
     sources = {}
     for entry in definition.entries:
         identity = str(entry.board_id)

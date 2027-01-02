@@ -181,24 +181,6 @@ class ConnectedLibraryProjectionTests(ConnectedLibraryFixture, unittest.TestCase
         with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
             self.request("alice", "get", identity=item["id"])
 
-    def test_linked_aliases_change_visibility_without_rewriting_the_creator(self):
-        from tests.test_connected_library import live
-
-        item = self.create("bob", "Linked private", True)
-        before = self.request("alice", "items", presentation=True)
-        self.assertNotIn(item["id"], {entry["id"] for entry in before["entries"]})
-        value = self.roles.read()
-        source = value["computers"]["bob"]["group"]
-        target = value["computers"]["alice"]["group"]
-        self.roles.change(
-            value["revision"], lambda document: document["aliases"].update({source: target}), live
-        )
-        after = self.request("alice", "items", presentation=True)
-        self.assertIn(item["id"], {entry["id"] for entry in after["entries"]})
-        current = self.request("alice", "get", identity=item["id"])
-        self.assertEqual(current["ownership"], item["ownership"])
-        self.assertEqual(current["ownership"]["creator_computer"], "bob")
-
     def test_visible_pages_and_counts_match_the_kernel_for_every_role_and_controller(self):
         self.create("alice", "Alice private", True)
         self.create("bob", "Bob private", True)

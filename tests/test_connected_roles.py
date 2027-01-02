@@ -19,6 +19,7 @@ from custom_components.vestahome.domain.connected_access import (
     evaluate,
 )
 from custom_components.vestahome.gateway_approvals import ApprovalError
+from tests import role_fixture
 
 GROUP = "11111111-1111-4111-8111-111111111111"
 OTHER = "22222222-2222-4222-8222-222222222222"
@@ -112,13 +113,13 @@ class ConnectedRoleStoreTests(unittest.TestCase):
         self.store = ConnectedRoleStore(self.path)
 
     def enroll(self, client="desktop", user="user", token="token"):
-        return self.store.enroll(
-            self.store.read()["revision"], client, user, token, before_commit=live
+        return role_fixture.enroll(
+            self.store, self.store.read()["revision"], client, user, token, before_commit=live
         )
 
     def approve(self, client="desktop"):
-        return self.store.set_approval(
-            self.store.read()["revision"], client, True, before_commit=live
+        return role_fixture.set_approval(
+            self.store, self.store.read()["revision"], client, True, before_commit=live
         )
 
     def test_fresh_enrollment_is_pending_user_with_no_execution_switches(self):
@@ -137,11 +138,13 @@ class ConnectedRoleStoreTests(unittest.TestCase):
         value = self.enroll()
         group = value["computers"]["desktop"]["group"]
         value = self.approve()
-        self.store.set_role(value["revision"], group, "Admin", before_commit=live)
+        role_fixture.set_role(self.store, value["revision"], group, "Admin", before_commit=live)
         self.store = ConnectedRoleStore(self.path)
         self.assertEqual(self.store.resolve("desktop", "user", "token"), Principal(group, "Admin"))
         value = self.store.read()
-        self.store.set_approval(value["revision"], "desktop", False, before_commit=live)
+        role_fixture.set_approval(
+            self.store, value["revision"], "desktop", False, before_commit=live
+        )
         with self.assertRaises(ApprovalError):
             self.store.resolve("desktop", "user", "token")
         self.assertEqual(self.store.read()["groups"][group], "Admin")
@@ -156,7 +159,9 @@ class ConnectedRoleStoreTests(unittest.TestCase):
             raise ApprovalError()
 
         with self.assertRaises(ApprovalError):
-            self.store.set_approval(revision, "desktop", False, before_commit=cancelled)
+            role_fixture.set_approval(
+                self.store, revision, "desktop", False, before_commit=cancelled
+            )
         self.assertEqual(ConnectedRoleStore(self.path).read(), value)
         self.store.change(revision, lambda data: data["computers"].pop("desktop"), live)
         self.store.change(
@@ -183,7 +188,7 @@ class ConnectedRoleStoreTests(unittest.TestCase):
             value["revision"], lambda data: data["computers"]["laptop"].update(group=group), live
         )
         value = self.store.read()
-        self.store.set_role(value["revision"], group, "Owner", before_commit=live)
+        role_fixture.set_role(self.store, value["revision"], group, "Owner", before_commit=live)
         self.assertEqual(self.store.resolve("desktop", "user", "token").role, "Owner")
         self.assertEqual(self.store.resolve("laptop", "second_user", "second_token").role, "Owner")
 
@@ -196,8 +201,8 @@ class ConnectedRoleStoreTests(unittest.TestCase):
             owner = ConnectedRoleStore(self.path)
             start.wait(timeout=5)
             try:
-                owner.set_approval(
-                    revision, "desktop", True, before_commit=lambda: claims.append(client)
+                role_fixture.set_approval(
+                    owner, revision, "desktop", True, before_commit=lambda: claims.append(client)
                 )
             except ApprovalError:
                 return False
@@ -237,8 +242,8 @@ class ConnectedRoleStoreTests(unittest.TestCase):
         value = self.approve()
         before = self.path.read_bytes()
         with self.assertRaises(ApprovalError):
-            self.store.set_role(
-                0, value["computers"]["desktop"]["group"], "Admin", before_commit=live
+            role_fixture.set_role(
+                self.store, 0, value["computers"]["desktop"]["group"], "Admin", before_commit=live
             )
         self.assertEqual(self.path.read_bytes(), before)
         for user, token in (("wrong", "token"), ("user", "wrong")):
@@ -259,7 +264,9 @@ class ConnectedRoleStoreTests(unittest.TestCase):
             raise ApprovalError()
 
         with self.assertRaises(ApprovalError):
-            self.store.set_approval(value["revision"], "desktop", True, before_commit=revoked)
+            role_fixture.set_approval(
+                self.store, value["revision"], "desktop", True, before_commit=revoked
+            )
         for mutate in (
             lambda data: data["computers"]["desktop"].update(publishing=False),
             lambda data: data["groups"].update(

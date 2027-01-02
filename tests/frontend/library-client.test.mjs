@@ -649,23 +649,6 @@ test('Note stale continuations use the shared retry error and fence the category
   await assert.rejects(client.page('page_categories',{cursor:categoryCursor,limit:1}),{code:'stale_page'});
 });
 
-test('Note Saved and Deleted forward recent order through first reads and continuations',async()=>{
-  const client=new LibraryClient(new Set(['Blank']),'Note');client.owned=true;
-  for(const trashed of [false,true]){
-    const cursor={collection_id:id,generation:'9',identity:id,position:'63869212800000001',scope:['catalog-user-items-recent',null,trashed,'Note']};
-    const page={product:'Note',policy_revision:'1',generation:'9',entries:[{id,name:'Board',is_original:false,private:false,can_restore:trashed,can_delete:!trashed,can_purge:trashed,revision:'1',category_id:receipt.nonce,category_name:'Saved',captured_utc:'2026-01-01T00:00:00Z'}],next_cursor:cursor};
-    let sent;
-    client.readRequest=async request=>{sent=request;return page;};
-    await client.page('page_items',{trashed,recent:true});
-    assert.equal(sent.recent,true);
-    assert.equal(sent.include_details,true);
-    assert.equal(sent.cursor??null,null);
-    await client.page('page_items',{trashed,recent:true,cursor});
-    assert.deepEqual(sent.cursor,cursor);
-    await assert.rejects(client.page('page_items',{trashed}),{code:'invalid_library_response'});
-  }
-});
-
 test('Owned board details use a bounded, correlated generation batch and freeze the input',async()=>{
   const held=deferred(),{client,calls}=harness(()=>held.promise);client.owned=true;
   const validations=[];client.validateItem=row=>validations.push(['item',row.id]);client.validateOriginal=row=>validations.push(['original',row.id]);

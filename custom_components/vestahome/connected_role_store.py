@@ -10,7 +10,6 @@ import json
 import unicodedata
 from pathlib import Path
 from types import MappingProxyType
-from uuid import uuid4
 
 from .computer_policy import AUTHORITY_REFRESH_SCOPES, _io_failure
 from .connected_role_rows import (
@@ -328,54 +327,6 @@ class ConnectedRoleStore:
                 self.read()
             except Exception:
                 self._snapshot = None
-
-    def enroll(self, expected, client, user, token, *, before_commit):
-        """Fresh identity gets a new User group and remains pending approval."""
-        for identity in (client, user, token):
-            _identity(identity)
-        group = str(uuid4())
-
-        def update(value):
-            if value["restore_pending"] or client in value["computers"]:
-                raise ApprovalError()
-            if any(row["token"] == token for row in value["computers"].values()):
-                raise ApprovalError()
-            value["groups"][group] = "User"
-            value["computers"][client] = dict(user=user, token=token, group=group, approved=False)
-
-        return self.change(expected, update, before_commit)
-
-    def set_role(self, expected, group, role, *, before_commit):
-        """HA management changes the one common role, not per-member overrides."""
-
-        def update(value):
-            if value["restore_pending"] or type(group) is not str or group not in value["groups"]:
-                raise ApprovalError()
-            if type(role) is not str or role not in ROLES:
-                raise ApprovalError()
-            target = canonical(value, group)
-            for identity in value["groups"]:
-                if canonical(value, identity) == target:
-                    value["groups"][identity] = role
-
-        return self.change(expected, update, before_commit)
-
-    def set_approval(self, expected, client, approved, *, before_commit):
-        """Explicit fresh approval/revocation; role and historical ownership remain."""
-
-        def update(value):
-            if (
-                value["restore_pending"]
-                or type(client) is not str
-                or client not in value["computers"]
-                or client in value.get("forgotten_computers", {})
-            ):
-                raise ApprovalError()
-            if type(approved) is not bool:
-                raise ApprovalError()
-            value["computers"][client]["approved"] = approved
-
-        return self.change(expected, update, before_commit)
 
     def resolve(self, client, user, token):
         """Resolve exact current enrollment; absence/restore/revocation never becomes User."""

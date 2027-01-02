@@ -56,6 +56,11 @@ class InteropPeerTests(unittest.IsolatedAsyncioTestCase):
             current = value
         return current
 
+    async def test_provisioning_peer_reopens_the_persisted_board_binding(self):
+        await self.peer.command(dict(op="settings-setup"))
+        self.assertEqual(await self.peer.command(dict(op="provisioning-setup")), {"ready": True})
+        self.assertEqual(await self.peer.command(dict(op="provisioning-reopen")), {"bound": True})
+
     async def test_virtual_note_schedule_peer_routes_passive_current_without_a_send(self):
         scope = await self.peer.command(dict(op="virtual-schedule-start", note=True))
         value = await self.check_current(scope, note=True)

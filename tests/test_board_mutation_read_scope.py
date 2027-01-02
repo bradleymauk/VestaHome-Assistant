@@ -157,7 +157,7 @@ class BoardMutationReadScopeTests(ConnectedLibraryFixture, unittest.TestCase):
             records.connection.execute(
                 "UPDATE item_ownership SET private=1 WHERE id=?", (board["id"],)
             )
-            self.assertEqual(records.ownership(board["id"])[2], 1)
+            self.assertIs(records.ownership(board["id"]).private, True)
 
     def test_category_changes_and_corruption_cannot_be_hidden_by_reuse(self):
         board = self.create()

@@ -13,6 +13,7 @@ from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.domain.values import LOGICAL_VALUES
 from custom_components.vestahome.gateway_approvals import ApprovalError
+from tests import role_fixture
 from tests.test_connected_library import ConnectedLibraryFixture, Fence, live
 
 
@@ -185,7 +186,7 @@ class ConnectedBoardBatchTests(ConnectedLibraryFixture, unittest.TestCase):
         identities = self.seed_details(worst=True)
         page = json.loads(self.raw_details(identities))["result"]
         revision = self.roles.read()["revision"]
-        self.roles.set_approval(revision, "alice", False, before_commit=live)
+        role_fixture.set_approval(self.roles, revision, "alice", False, before_commit=live)
         with self.assertRaises((LibraryError, ApprovalError)):
             self.raw_details(page["remaining_ids"], page["generation"])
 

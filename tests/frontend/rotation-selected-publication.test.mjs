@@ -160,8 +160,9 @@ for(const product of ['Note','Flagship'])test(`A direct ${product} uses captured
   editor.entries=[];editor.active=true;editor.scheduleMode=true;editor.render=()=>{};
   editor.owner.client={product};
   editor.owner.library={open:true};
-  Object.assign(editor.owner.workspace,{entryId:target.entry_id,capabilities:{boards:[target]},
-    values:new Set(['Blank']),draft:{message:()=>frame},session:{ready:true,entryId:target.entry_id,canSend:true,state:{current:frame}}});
+  Object.assign(editor.owner.workspace,{_hass:{user:{id:'alice',is_admin:true},connection:{connected:true}},
+    entryId:target.entry_id,capabilities:{boards:[target]},
+    values:new Set(['Blank']),draft:{message:()=>frame},session:{ready:true,entryId:target.entry_id,verifiedCurrent:true,state:{current:frame}}});
   editor.owner.workspace.selectedBoard=new SelectedBoardSession(editor.owner.workspace);
   editor.owner.workspace.selectedBoard.bound=target;
   editor.target.value=target.entry_id;

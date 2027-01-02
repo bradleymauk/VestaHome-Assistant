@@ -158,6 +158,12 @@ view. Reconciliation
 keeps unchanged rows in place and reuses an admitted preview only for the
 same identity and revision under the current authority. The Note frame uses
 the same board painter and hover lifecycle as other board previews.
+The page query selects the cursor and the record set for peer counts.
+Deleted uses the product's default when the view omits the user-only filter.
+Move and rename observations use the selected product's generation history.
+Rows, thumbnails and review labels use the same privacy badge rule for
+Flagship ownership and the Note permission flag. A missing badge grants no
+permission. Visibility and mutation checks remain on the server.
 Board refresh and handoff share a browser authority, selection and stream
 check. A reconnect retires pending Note reads even on a reused HA socket.
 The dashboard card, its editor and alternate Rotation targets share a
@@ -166,6 +172,12 @@ The selected editor uses the same subscription with its own draft and
 receipt lifecycle. Connected publication recovery reviews the original
 permit and Current together, rechecking both before acknowledgment
 without repeating the publication.
+
+BoardObservation keeps a previous frame available to paint during a refresh
+but blocks Publish and Schedule until the selected or borrowed read settles.
+Missing originals use the workspace review with the actual board name and
+typed Current frame for both direct and connected delivery. A hidden snapshot
+cannot authorize acknowledgement.
 
 Live Note rendering and Copy require a visible Current snapshot. Hide clears
 the rendered frame. Observed reads, manual refresh and original review reject
@@ -400,10 +412,11 @@ finite budget. Confirmed authority loss and failed private-draft visibility
 proof still retire affected content and preserve original-outcome recovery.
 
 The HA peer adapter requests an authenticated move delta for a provably
-move-only generation interval. A retained Rotation catalog or a complete Saved
-Board page can apply that delta without requesting the catalog again. Mixed
-changes, incomplete projections and deltas beyond the 32-identity response
-budget use the authorized visible snapshot path. Board-only bursts can reuse an
+move-only generation interval. Compact moves can span up to 128 generations.
+Other metadata deltas are limited to 32 identities. A retained Rotation
+catalog or a complete Saved Board page can apply a verified delta without
+requesting the catalog again. An incomplete or unsupported interval falls back
+to a scoped read of the visible window. Board-only bursts can reuse an
 admitted Rotation catalog. Rotation-only bursts can advance an admitted,
 unchanged Saved or Deleted Board projection and its verified cursors.
 Local receipts update the count model at verification. Optional row painting

@@ -2,12 +2,12 @@
 
 from dataclasses import dataclass, replace
 
-from . import library_catalog_pages, library_catalog_wire
+from . import library_catalog_pages
 from . import library_wire as wire
 from .connected_library_projection import (
     deleted_originals_visible,
     item_visibility,
-    project_board_page_permissions,
+    project_board_rows,
 )
 from .domain.library import LibraryError
 from .domain.message import NoteMessage
@@ -138,26 +138,12 @@ def _read_rows(catalog, access, request, scope):
     options["show_deleted_originals"] = deleted_originals_visible(access)
     if scope.categories:
         page = library_catalog_pages.categories(catalog, include_counts=True, **options)
-        result = wire.page(page)
     else:
         page = library_catalog_pages.items(catalog, **options)
-        result = library_catalog_wire.page(
-            page, include_original_flag=not (scope.note and scope.users_only)
-        )
-    if scope.presentation and not scope.categories:
-        for entry, summary in zip(result["entries"], page.entries, strict=True):
-            if summary.catalog_rank is not None:
-                entry["catalog_rank"] = str(summary.catalog_rank)
+    result = wire.page(page)
+    if not scope.categories:
+        permissions = request.get("include_permissions", False)
+        project_board_rows(catalog, access, page.entries, result["entries"], scope, permissions)
     if scope.note:
         result |= {"product": "Note", "policy_revision": str(access.revision)}
-    include_permissions = request.get("include_permissions", False)
-    if not scope.categories and (not scope.note or include_permissions):
-        project_board_page_permissions(
-            catalog,
-            access,
-            result["entries"],
-            deleted=scope.deleted,
-            permissions=include_permissions,
-            note=scope.note,
-        )
     return result

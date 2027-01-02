@@ -53,7 +53,7 @@ class SettingsExchangeTests(unittest.IsolatedAsyncioTestCase):
 
         return empty(self.identity)
 
-    async def asyncSetUp(self):
+    async def seed_settings(self):
         await guarded.GuardedLedgerTests.asyncSetUp(self)
         self.request = replace(
             self.request, request=replace(self.request.request, scopes=self.scopes)
@@ -92,11 +92,15 @@ class SettingsExchangeTests(unittest.IsolatedAsyncioTestCase):
         self.before = SharedSettings(self.payload(document))
         store = SharedSettingsStore(self.root / "shared-settings", self.before.context)
         await self.execute(partial(store.initialize, self.before, BOARDS, ZONES))
+        self.settings_current = True
+        return store
+
+    async def asyncSetUp(self):
+        store = await self.seed_settings()
         self.participant = SharedSettingsHost(store, self.execute)
         self.binding = BoardBindings({BOARD: "board-a"}, BOARDS)
         self.gateway = SharedSettingsGateway(self.participant, lambda: self.binding, ZONES)
         self.library.shared_settings = self.gateway
-        self.settings_current = True
 
     async def asyncTearDown(self):
         self.release.set()

@@ -42,7 +42,7 @@ def outcome(receipt, operation, *, rotation=False, verified=None):
 
 async def execute(hass, call, *, operation_id=None):
     from .library_host import DATA_KEY
-    from .native_publication import is_current_target
+    from .native_publication import capture_native_target, is_current_target
     from .websocket import _loaded_board
 
     if call.service not in SERVICES:
@@ -92,15 +92,24 @@ async def execute(hass, call, *, operation_id=None):
     product = "Note" if note is not None else entry_product
     connected = library.connected_library
 
+    def lookup():
+        return _loaded_board(hass, entry_id)
+
+    # A sibling uses the entry for routing only. Its own visibility and
+    # revision are independent of the primary Playground's visibility.
+    target_error = (
+        capture_native_target(hass, entry_id, entry, coordinator, entry_product, lookup)
+        if call.service == "refresh_board" and note is None
+        else lambda: not is_current_target(lookup, entry, coordinator, entry_product)
+    )
+
     def check():
         if (
             user_id
             and (not user.is_admin or not user.is_active)
             or resolve_device() != binding
             or entry.entry_id != entry_id
-            or not is_current_target(
-                lambda: _loaded_board(hass, entry.entry_id), entry, coordinator, entry_product
-            )
+            or target_error()
             or hass.data.get(DATA_KEY) is not library
             or library._stop_task is not None
             or library.service.backup_paused

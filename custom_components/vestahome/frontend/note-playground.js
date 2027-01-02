@@ -3,7 +3,7 @@ import {noteBoardIdentity,noteSnapshotFrame,VIRTUAL_NOTE_PLAYBACK_TARGET_ID,VIRT
 import {snapshotCheckpoint,validPublicationReceipt} from './board-publication.js';
 import {sha256} from './sha256.js';
 import {settleReviewedOriginal,readOriginalCheckpoint,requireOriginalCheckpoint,forgetOriginalCheckpoint} from './original-checkpoint.js';
-import {accessLost,captureCurrentAdmission,editorAvailable,editorReadiness} from './session.js';
+import {accessLost,captureCurrentAdmission,editorAvailable} from './session.js';
 
 // Match publication_originals.command_fingerprint for the direct Note route.
 // Current can verify the frame even after animation options have been discarded.
@@ -48,8 +48,9 @@ export class NotePlayground {
   }
 
   get product(){return 'Note';}
-  get canSend(){return editorReadiness(null,this).publish;}
+  get verifiedCurrent(){return Boolean(this.visibleSnapshot&&!this.currentReadFailed);}
   get pendingPublication(){return this.snapshotOriginal();}
+  get busy(){return this.pending;}
   set busy(value){this.pending=this.publishing=value;}
   setNotice(text){this.notice=text;}
   directFailure(){this.notice='The Note publication could not be prepared.';}
@@ -242,10 +243,10 @@ export class NotePlayground {
         if(reply.operation!==original.operation||reply.receipt!==null&&original.fingerprint)
           throw new Error('Invalid Note receipt');
         this.notice='The original Note publication has no verifiable receipt. Review the current Note before publishing again.';
-        if(confirmMissing&&adopt){
+        if(confirmMissing&&adopt&&snapshot.visible){
           this.changed();
           const valid=()=>current()&&observation===this.observationRevision&&this.snapshotOriginal(user)===original;
-          await settleReviewedOriginal({current:valid,confirm:confirmMissing,
+          await settleReviewedOriginal({current:valid,confirm:()=>confirmMissing({current:noteSnapshotFrame(snapshot.bits)}),
             read:()=>readCurrentNote(hass,original.operation),settle:fresh=>{
               const observed=readNoteSnapshot(fresh,this.values);
               if(!observed?.visible||observed.revision<this.minimumRevision||fresh.operation!==original.operation)throw new Error('Invalid Note original review');

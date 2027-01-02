@@ -27,6 +27,7 @@ from custom_components.vestahome.library_host import LibraryHost
 from custom_components.vestahome.library_installation import InstallationRepository
 from custom_components.vestahome.shared_settings_host import SharedSettingsHost
 from custom_components.vestahome.shared_settings_store import SharedSettingsStore
+from tests import role_fixture
 from tests.catalog_fixture import catalog_installation
 from tests.schedule_due_fixture import native_target
 from tests.test_connected_library import ConnectedLibraryFixture, live
@@ -549,8 +550,8 @@ class ConnectedLibraryHostTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         first = await self.send("alice", "prepare", **request)
 
         def revoke(_connection):
-            self.roles.set_approval(
-                self.roles.read()["revision"], "alice", False, before_commit=live
+            role_fixture.set_approval(
+                self.roles, self.roles.read()["revision"], "alice", False, before_commit=live
             )
 
         repository = self.library.connected_library.repository
@@ -560,8 +561,8 @@ class ConnectedLibraryHostTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         ):
             await self.send("alice", "prepare", **request)
         await self.worker(
-            lambda: self.roles.set_approval(
-                self.roles.read()["revision"], "alice", True, before_commit=live
+            lambda: role_fixture.set_approval(
+                self.roles, self.roles.read()["revision"], "alice", True, before_commit=live
             )
         )
         following = await self.send("alice", "prepare", **request)
@@ -974,7 +975,9 @@ class ConnectedLibraryHostTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         roles = reopened.connected_library.authority.store
         self.assertEqual(roles.snapshot["revision"], 5)
         self.assertFalse(shared_execution_required(reopened))
-        await self.worker(lambda: roles.enroll(5, "desktop", "user", "binding", before_commit=live))
+        await self.worker(
+            lambda: role_fixture.enroll(roles, 5, "desktop", "user", "binding", before_commit=live)
+        )
         self.assertTrue(shared_execution_required(reopened))
 
     async def test_normal_startup_corrupt_policy_is_preserved_and_never_selects_legacy_access(self):
@@ -1174,7 +1177,8 @@ class ConnectedLibraryHostTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         value = await self.worker(self.roles.read)
         await self.worker(
             partial(
-                self.roles.set_role,
+                role_fixture.set_role,
+                self.roles,
                 value["revision"],
                 value["computers"]["admin"]["group"],
                 "User",

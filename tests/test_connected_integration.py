@@ -21,6 +21,7 @@ from custom_components.vestahome.library_installation import (
     InstallationRepository,
     packaged_catalog,
 )
+from tests import role_fixture
 from tests import test_connected_library_host as host_tests
 from tests.test_connected_library import ConnectedLibraryFixture, live
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
@@ -167,7 +168,12 @@ class ConnectedIntegrationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         with self.assertRaises(ApprovalError):
             await self.worker(
                 partial(
-                    self.roles.set_approval, after["revision"], "alice", True, before_commit=live
+                    role_fixture.set_approval,
+                    self.roles,
+                    after["revision"],
+                    "alice",
+                    True,
+                    before_commit=live,
                 )
             )
         with self.assertRaises(LibraryError):

@@ -1,4 +1,5 @@
 import {RotationDraftReview} from './rotation-draft-review.js';
+import {isPrivateRecord} from './record-row.js';
 import {rotationRunStates,validRotationReference,verifyRotationOutcome} from './rotation-publication-receipt.js';
 import {adoptEditorRotationReceipt} from './rotation-receipt.js';
 import {boardRoute,selectedWorkspaceTarget,workspaceTarget} from './board-identity.js';
@@ -556,7 +557,7 @@ export class RotationEditor{
         :await readVerifiedLibraryBoard(this.client,review.source,check,{product:review.product,trashed:false});
       check();
       const entry=this.appendSource(identity,item.message,item.name,{
-        private:item.ownership?.private===true||item.private===true,synced:true,last_saver:item.last_saver??null,
+        private:isPrivateRecord(item),synced:true,last_saver:item.last_saver??null,
       });
       this.owner.focusAfterElement=[...this.carousel.host.querySelectorAll('[data-occurrence]')].find(row=>row.dataset.occurrence===entry.id);
     });

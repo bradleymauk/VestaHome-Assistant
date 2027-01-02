@@ -17,6 +17,7 @@ from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.library_database import LibraryStorageError
 from custom_components.vestahome.library_host import LibraryHost
 from custom_components.vestahome.library_installation import InstallationRepository
+from tests import role_fixture
 from tests.catalog_fixture import catalog_installation
 from tests.library_header_fixture import seed_retired_library_header
 from tests.storage_failure_evidence import storage_failure_evidence
@@ -67,7 +68,8 @@ class ConnectedEnrollmentTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.computers.allows(principal.token_id, principal.user_id, "scheduling"))
         await self.worker(
             partial(
-                self.computers.store.set_role,
+                role_fixture.set_role,
+                self.computers.store,
                 self.computers.snapshot["revision"],
                 group,
                 "Owner",
@@ -189,7 +191,8 @@ class ConnectedEnrollmentTests(unittest.IsolatedAsyncioTestCase):
 
         await self.worker(
             partial(
-                self.computers.store.set_approval,
+                role_fixture.set_approval,
+                self.computers.store,
                 snapshot["revision"],
                 "desktop",
                 False,

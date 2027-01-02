@@ -12,6 +12,7 @@ from custom_components.vestahome.domain.publication_content import encode
 from custom_components.vestahome.domain.rotation_execution import RunStatus
 from custom_components.vestahome.domain.rotations import TICKS_PER_MINUTE, BoardRotation
 from custom_components.vestahome.schedule_store import ScheduleStore
+from tests import role_fixture
 from tests import test_connected_playground_execution as playground
 from tests import test_connected_scheduling as schedules
 from tests import test_rotation_publication as rotations
@@ -192,8 +193,12 @@ class ScheduleConsentTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTest
 
         def demote():
             roles = self.roles.read()
-            self.roles.set_role(
-                roles["revision"], roles["computers"]["admin"]["group"], "User", before_commit=live
+            role_fixture.set_role(
+                self.roles,
+                roles["revision"],
+                roles["computers"]["admin"]["group"],
+                "User",
+                before_commit=live,
             )
 
         async def revoke():

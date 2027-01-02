@@ -96,22 +96,3 @@ def original(value, color=None, *, product="Flagship"):
         "purged": overlay.purged,
         "replacement_id": overlay.replacement_id,
     }
-
-
-def page(value, *, include_original_flag=True):
-    return {
-        "generation": str(value.generation),
-        "entries": [
-            {
-                "id": entry.id,
-                "name": entry.name,
-                "revision": str(entry.revision),
-                "category_id": entry.category_id,
-                **({"is_original": entry.is_original} if include_original_flag else {}),
-                **wire.summary_details(entry),
-            }
-            for entry in value.entries
-        ],
-        "next_cursor": wire.page_cursor(value.next_cursor),
-        "previous_cursor": wire.page_cursor(value.previous_cursor),
-    }

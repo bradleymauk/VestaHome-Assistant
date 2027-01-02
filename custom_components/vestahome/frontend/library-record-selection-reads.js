@@ -2,17 +2,11 @@ import {libraryError,matchesLibraryBoardRecord,openLibraryPresentation,readVerif
 import {revealLibraryRecord} from './library-layout.js';
 import {recordSelection} from './record-navigation.js';
 import {captureBoardView,publishLibraryBoardFrame,recordReadCurrent,retainRecordSelection} from './record-read-scope.js';
-import {onlyLibraryMovesSince} from './library-move-projection.js';
+import {previewPolicyAllowsProgress} from './library-move-projection.js';
 import {beginWorkflowTiming} from './workflow-timing.js';
 
 export function boardPreviewNeedsMetadata(code){
   return code==='stale_generation'||code==='stale_revision'||code==='item_gone'||code==='item_missing';
-}
-
-function previewPolicyAllowsProgress(policy,generation,{freshPoint=false}={}){
-  if(policy.generation===generation)return true;
-  const kinds=freshPoint?['rotations','note_rotations','boards','notes']:['rotations','note_rotations'];
-  return kinds.some(kind=>onlyLibraryMovesSince(policy,kind,generation));
 }
 
 export async function readLibraryBoardPresentationPreview(client,entry,check,{

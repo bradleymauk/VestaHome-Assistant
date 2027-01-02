@@ -187,21 +187,30 @@ for(const view of ['saved','deleted'])test(`Flagship ${view} adopts a held refre
   }
 }));
 
-for(const view of ['saved','deleted','boards'])test(`Flagship ${view} applies a peer rename without rereading its page`,t=>withRecordDom(async()=>{
+for(const product of ['Flagship','Note'])for(const view of ['saved','deleted','boards'])test(`${product} ${view} applies a peer rename without rereading its page`,t=>withRecordDom(async()=>{
   const trace=timing(t,true,false);
   const {value,list,root}=fixture(),trashed=view==='deleted';
   const previous={...board('old','1','Blue'),trashed,captured_utc:'2026-11-25T12:00:00Z'};
+  value.client.product=product;
+  const note=product==='Note',usersOnly=view==='saved'||note&&trashed;
+  if(note){
+    previous.message.bits=Array.from({length:3},()=>Array(15).fill('Blue'));
+    Object.assign(value.categoryPage,{product,policy_revision:'3'});
+  }
   const nextCursor={collection_id:'collection',generation:'1',identity:'old',position:'5',
-    scope:[view==='saved'?'catalog-user-items-recent':trashed?'catalog-items-recent':'catalog-items','category',trashed,'Flagship']};
-  const projection={...policy('2'),move_floors:{board_renames:'1'}};
+    scope:[usersOnly?'catalog-user-items-recent':trashed?'catalog-items-recent':'catalog-items','category',trashed,product]};
+  const projection={...policy('2'),move_floors:{[note?'note_renames':'board_renames']:'1'}};
   value.view=view;
-  value.pageScope={...value.pageScope,trashed,recent:view!=='boards',...(view==='saved'?{users_only:true}:{})};
+  value.pageScope={...value.pageScope,trashed,recent:view!=='boards',...(trashed?{}:{users_only:usersOnly})};
   value.pageEntries=[previous];
   value.itemNext=nextCursor;
   value.categoryUsersOnly=view==='saved';
   value.categories=async(_dialog,_cursor,check,categories)=>{check();value.categoryPage=categories;};
   value.client.boardObservationPage=()=>assert.fail('The page reread is unnecessary');
-  value.client.readPeerChanges=async()=>({renames:[{id:'old',revision:'2',category_id:'category',name:'Renamed',trashed:false}]});
+  value.client.readPeerChanges=async(_policy,_kind,_generation,_check,options)=>{
+    assert.deepEqual(options,{});
+    return {renames:[{id:'old',revision:'2',category_id:'category',name:'Renamed',trashed:false}]};
+  };
   value.client.page=()=>assert.fail('The page reread is unnecessary');
   value.client.get=async()=>({...previous,name:'Renamed',revision:'2'});
   value.client.ownedPolicy=async()=>projection;
@@ -216,7 +225,7 @@ for(const view of ['saved','deleted','boards'])test(`Flagship ${view} applies a 
   await value.refreshOwnedLibrary({epoch:1,session:1,scope:original},null,projection);
   await value.boardFrameRead?.task;
   assert.deepEqual(trace.rows().filter(row=>row.operation==='peerRefresh').map(row=>[row.product,row.kind,row.outcome]),
-    view==='boards'?[]:[['Flagship','boards','ready']]);
+    view==='boards'?[]:[[product,'boards','ready']]);
   assert.equal(value.pageScope.generation,'2');
   assert.equal(value.categoryPage.generation,'2');
   assert.equal(value.pageEntries[0].name,trashed?'old':'Renamed');
@@ -229,8 +238,9 @@ for(const view of ['saved','deleted','boards'])test(`Flagship ${view} applies a 
   }
 }));
 
-test('Flagship falls back to one scoped read when a rename delta is unavailable',()=>withRecordDom(async()=>{
-  const {value}=fixture(),projection={...policy('2'),move_floors:{board_renames:'1'}};
+for(const product of ['Flagship','Note'])test(product+' falls back to one scoped read when a rename delta is unavailable',()=>withRecordDom(async()=>{
+  const {value}=fixture(),projection={...policy('2'),move_floors:{[product==='Note'?'note_renames':'board_renames']:'1'}};
+  value.client.product=product;
   value.view='saved';
   value.client.boardObservationPage=()=>assert.fail('Only the scoped fallback can browse');
   const reads=[];
@@ -575,15 +585,21 @@ for(const combined of [true,false])test(`Rotation Board navigation paints before
   assert.equal(value.invalidations,undefined);
 }));
 
-for(const picker of [false,true])test(`A held ${picker?'Rotation source':'Board gallery'} preview survives 73 Rotation-only receipts`,()=>withRecordDom(async()=>{
+for(const product of ['Flagship','Note'])for(const picker of [false,true])test(`A held ${product} ${picker?'Rotation source':'Board gallery'} preview survives 73 Rotation-only receipts`,()=>withRecordDom(async()=>{
   const {value,list}=fixture();
   const held=Promise.withResolvers(),entries=[board('first'),board('second')];
-  const categories={generation:'2',entries:[{id:'category',name:'Category',active_count:'2',revision:'1'}],
+  value.client.product=product;
+  const note=product==='Note';
+  if(note)for(const entry of entries)entry.message.bits=Array.from({length:3},()=>Array(15).fill('Blank'));
+  entries[0].ownership.private=true;
+  const stamp=note?{product,policy_revision:'3'}:{};
+  const metadata=entries.map(({message,ownership,...row})=>note?{...row,...(picker?{}:{private:ownership.private})}:{...row,ownership});
+  const categories={...stamp,generation:'2',entries:[{id:'category',name:'Category',active_count:'2',revision:'1'}],
     counts:{active:'2',saved_active:'0'},next_cursor:null};
   if(picker)value.rotation={active:true,boardsNav:{open:true},sourceNavigationRevision:1,syncSourceActions(){}};
   value.client.boardObservationPage=async(_category,observation)=>({
-    generation:'2',entries,next_cursor:null,category_page:categories,observation,
-    ...(picker?{rotation_blank:{id:ROTATION_BLANK_ID,generation:'2',immutable:true,excluded_source:null}}:{}),
+    ...stamp,generation:'2',entries:metadata,next_cursor:null,category_page:categories,observation,
+    ...(picker?{rotation_blank:{...stamp,id:ROTATION_BLANK_ID,generation:'2',immutable:true,excluded_source:null}}:{}),
   });
   value.client.boardDetails=async()=>held.promise;
   let generation='2';
@@ -591,11 +607,12 @@ for(const picker of [false,true])test(`A held ${picker?'Rotation source':'Board 
   try{
     await value.navigateLibraryItems(()=>{});
     const pending=value.boardFrameRead.task,first=list.children[0];
+    assert.equal(Boolean(first.querySelector('[data-board-status="private"]')),!note||!picker);
     value.client.boardObservationPage=()=>assert.fail('Rotation moves must not reread Board metadata');
     for(let receipt=1;receipt<=73;receipt++){
       generation=String(receipt+2);
       await value.refreshOwnedLibrary({epoch:1,session:1,scope:value.pageScope},null,
-        {...policy(generation),move_floors:{rotations:'2'}});
+        {...policy(generation),move_floors:{[note?'note_rotations':'rotations']:'2'}});
       assert.equal(value.pageScope.generation,generation);
       assert.equal(value.categoryPage.counts.active,'2');
       assert.equal(value.boardFrameRead.task,pending);
@@ -603,6 +620,7 @@ for(const picker of [false,true])test(`A held ${picker?'Rotation source':'Board 
     }
     held.resolve(entries);
     await pending;
+    assert.ok(first.querySelector('[data-board-status="private"]'));
     assert.equal(value.thumbnailPayloads.size,2);
   }finally{held.resolve(entries);value.policyWatch?.cancel();}
 }));

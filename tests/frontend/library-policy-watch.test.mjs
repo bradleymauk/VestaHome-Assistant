@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {LibraryClient} from '../../custom_components/vestahome/frontend/library-client.js';
+import {LibraryClient,readLibraryBoardWindow} from '../../custom_components/vestahome/frontend/library-client.js';
 import {LibraryPolicyWatch,watchLibraryWindow,reconcileBoardWindow} from '../../custom_components/vestahome/frontend/library-policy-watch.js';
 import {LibraryPanel} from '../../custom_components/vestahome/frontend/library-panel.js';
 
@@ -136,30 +136,54 @@ for(const note of [false,true]){
     }
   });
 
-  test(product+' commits 73 peer moves and counts without a refill, then refills exactly once for a stale cursor',async()=>{
+  for(const trashed of [false,true])test(product+' '+(trashed?'Deleted':'Saved')+' keeps scoped privacy and counts through 73 peer moves, then refills once for a stale cursor',async()=>{
     const id=n=>'11111111-1111-4111-8111-'+String(n).padStart(12,'0');
     const savedId=id(100),dest=id(101),authority={collection:id(102),policy_revision:'1'};
-    const scope={authority,generation:'1',category_id:null},policy={...authority,generation:'74',move_floors:{[note?'notes':'boards']:'1'}};
-    const prior=Array.from({length:73},(_,i)=>({id:id(i),category_id:savedId,revision:'1',ownership:{private:true}}));
-    const client=new LibraryClient(new Set(),note?'Note':null);
-    let reads=0,refills=0;
+    const filters={category_id:null,recent:true,trashed,...(trashed?{}:{users_only:true})};
+    const scope={authority,generation:'1',...filters},policy={...authority,generation:'74',move_floors:{[note?'notes':'boards']:'1'}};
+    const client=new LibraryClient(new Set(),product);
+    client.owned=client.catalog=true;
+    const privacy=note?{private:true,can_delete:!trashed,can_restore:trashed,can_purge:false}
+      :{ownership:{private:true,owner_group:id(110),creator_computer:'owner',lineage:id(111)}};
+    const entries=Array.from({length:73},(_,i)=>({id:id(i),category_id:savedId,revision:'1',name:'Board '+i,
+      category_name:'Saved',captured_utc:'2026-11-25T12:00:00Z',is_original:false,...privacy}));
+    const usersOnly=note||!trashed;
+    const anchor={collection_id:authority.collection,generation:'1',identity:id(63),position:'63869212800000001',
+      scope:[usersOnly?'catalog-user-items-recent':'catalog-items-recent',null,trashed,product]};
+    const first={generation:'1',...(note?{product,policy_revision:'1'}:{}),entries:entries.slice(0,64),next_cursor:anchor};
+    let reads=0,refills=0,pages=0;
     client.readRequest=async request=>{
+      if(request.op==='page_items'){
+        pages++;
+        assert.equal(request.recent,true);
+        assert.equal(request.include_details,true);
+        assert.deepEqual(request.cursor??null,pages===1?null:anchor);
+        assert.equal(request.limit,64);
+        assert.equal(request.users_only,usersOnly);
+        assert.equal(request.include_permissions,note?true:undefined);
+        return request.cursor?{...first,entries:entries.slice(64),next_cursor:null}:first;
+      }
       reads++;
       assert.equal(request.op,'library_peer_delta');assert.equal(request.product,note?'Note':undefined);
+      assert.equal(request.users_only,usersOnly);
       return {delta:{...authority,format:1,base_generation:'1',generation:'74',entries:[],category_order:null,
         ...(note?{product:'Note'}:{}),active_counts:{active:'73',saved_active:'0',entries:{[savedId]:'0',[dest]:'73'}},
-        moves:{kind:'boards',rows:prior.map(row=>({id:row.id,category_id:dest,revision:'2'}))}}};
+        moves:{kind:'boards',rows:entries.map((row,i)=>({id:trashed?id(i+120):row.id,category_id:dest,revision:'2'}))}}};
     };
-    const options={client,scope,policy,check(){},usersOnly:true,category:null,savedId,trashed:false,cursors:[],
+    const {entries:prior}=await readLibraryBoardWindow(client,{...filters,limit:64},()=>{},{...authority,generation:'1'},73);
+    const options={client,scope,policy,check(){},category:null,savedId,trashed,cursors:[],
       categories:{generation:'1',counts:{active:'73',saved_active:'73'},entries:[{id:savedId,active_count:'73'},{id:dest,active_count:'0'}]},
       rows:()=>prior,adopt:({next})=>next,refill:()=>refills++};
     const result=await reconcileBoardWindow(options);
     assert.equal(result.entries.length,73);
-    assert.ok(result.entries.every(row=>row.category_id===dest&&row.ownership.private));
+    assert.ok(result.entries.every(row=>row.category_id===(trashed?savedId:dest)
+      &&(note?row.private&&!Object.hasOwn(row,'ownership'):row.ownership.private&&!Object.hasOwn(row,'private'))));
     assert.deepEqual(result.categories.entries.map(entry=>entry.active_count),['0','73']);
     assert.equal(refills,0);
     await reconcileBoardWindow({...options,cursors:[{generation:'0',collection_id:authority.collection}]});
-    assert.equal(reads,1);assert.equal(refills,1);
+    assert.equal(pages,2);assert.equal(reads,1);assert.equal(refills,1);
+    client.readRequest=async()=>first;
+    await assert.rejects(client.page('page_items',{...filters,limit:64,recent:false}),{code:'invalid_library_response'});
   });
 }
 

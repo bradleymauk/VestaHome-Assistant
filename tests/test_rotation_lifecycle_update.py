@@ -11,6 +11,7 @@ from custom_components.vestahome.connected_library_records import ConnectedRecor
 from custom_components.vestahome.domain.hashtags import HashtagSet
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.library_database import LibraryStorageError
+from tests import role_fixture
 from tools.delete_latency_probe import Fixture
 
 STAMP = "2026-11-22T00:00:00Z"
@@ -343,8 +344,8 @@ class RotationLifecycleUpdateTests(unittest.TestCase):
         request = self.request("rotation_delete_selected")
         prepared = self.fixture.request("prepare", **request)
         value = self.fixture.roles.read()
-        self.fixture.roles.set_approval(
-            value["revision"], "probe", False, before_commit=lambda: None
+        role_fixture.set_approval(
+            self.fixture.roles, value["revision"], "probe", False, before_commit=lambda: None
         )
         with (
             patch.object(

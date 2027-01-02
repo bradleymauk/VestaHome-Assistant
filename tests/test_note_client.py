@@ -73,6 +73,26 @@ class NoteClientTests(unittest.IsolatedAsyncioTestCase):
         self.calls = []
         self.session = SimpleNamespace(get=self.get, post=self.post)
         self.response = Response()
+        self.sessions = []
+
+        @contextmanager
+        def private_session(_hass):
+            self.sessions.append(self.session)
+            yield self.session
+
+        self.publish = production_body(
+            Path(__file__).parents[1] / "custom_components/vestahome/connection.py",
+            "async_publish_message",
+            dict(
+                HomeAssistant=object,
+                ConnectionDraft=ConnectionDraft,
+                LogicalMessage=LogicalMessage,
+                NoteMessage=NoteMessage,
+                _private_session=private_session,
+                publication_payload=publication_payload,
+                _async_send_payload=self.client._async_send_payload,
+            ),
+        )
 
     def get(self, url, **kwargs):
         return self.request("get", url, kwargs)
@@ -126,7 +146,7 @@ class NoteClientTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(message.bits[0][0], "Heart")
             self.assertEqual(message.bits[2][14], "Blank")
             self.response = Response(status=204)
-            await self.client.async_send_note_message(self.session, self.connection, message)
+            await self.publish(None, self.connection, message)
         self.assertEqual([method for method, _, _ in self.calls], ["get", "post"] * 2)
         for method, url, kwargs in self.calls:
             self.assertEqual(url, "http://note.invalid:7000/local-api/message")
@@ -136,37 +156,17 @@ class NoteClientTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(json.loads(kwargs["data"]), matrix)
 
     async def test_coordinator_connection_sends_the_typed_note_frame_once(self):
-        sessions = []
-
-        @contextmanager
-        def private_session(_hass):
-            sessions.append(self.session)
-            yield self.session
-
-        publish = production_body(
-            Path(__file__).parents[1] / "custom_components/vestahome/connection.py",
-            "async_publish_message",
-            dict(
-                HomeAssistant=object,
-                ConnectionDraft=ConnectionDraft,
-                LogicalMessage=LogicalMessage,
-                NoteMessage=NoteMessage,
-                _private_session=private_session,
-                publication_payload=publication_payload,
-                _async_send_payload=self.client._async_send_payload,
-            ),
-        )
         matrix = [[0] * 15 for _ in range(3)]
         matrix[-1][-1] = 62
         self.response = Response(json.dumps(matrix).encode())
         frame = await self.client.async_read_note_message(self.session, self.connection)
         with self.assertRaises(InvalidTransition):
-            await publish(None, self.connection, frame, step_size=1)
-        self.assertEqual(sessions, [])
+            await self.publish(None, self.connection, frame, step_size=1)
+        self.assertEqual(self.sessions, [])
         self.response = TimeoutError()
         with self.assertRaises(DeliveryUncertain):
-            await publish(None, self.connection, frame)
-        self.assertEqual(len(sessions), 1)
+            await self.publish(None, self.connection, frame)
+        self.assertEqual(len(self.sessions), 1)
         self.assertEqual([call[0] for call in self.calls], ["get", "post"])
         self.assertEqual(json.loads(self.calls[-1][2]["data"]), matrix)
 
@@ -194,7 +194,7 @@ class NoteClientTests(unittest.IsolatedAsyncioTestCase):
             await self.client.async_read_note_message(self.session, self.connection)
         filled = NoteMessage(tuple(("Filled",) * 15 for _ in range(3)))
         with self.assertRaises(InvalidPublishMessage):
-            await self.client.async_send_note_message(self.session, self.connection, filled)
+            await self.publish(None, self.connection, filled)
         self.assertEqual([call[0] for call in self.calls], ["get"])
 
     async def test_http_failure_does_not_repeat_or_expose_response(self):
@@ -226,9 +226,7 @@ class NoteClientTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_note_accepts_an_identity_acknowledgment_at_the_size_limit(self):
         self.response = Response(b"x" * MAX_RESPONSE_BYTES)
-        await self.client.async_send_note_message(
-            self.session, self.connection, NoteMessage.blank()
-        )
+        await self.publish(None, self.connection, NoteMessage.blank())
         self.assertEqual([call[0] for call in self.calls], ["post"])
 
     async def test_uncertain_publish_leaves_readback_to_the_caller(self):
@@ -248,9 +246,7 @@ class NoteClientTests(unittest.IsolatedAsyncioTestCase):
             if method == "get":
                 await self.client.async_read_note_message(self.session, self.connection)
             else:
-                await self.client.async_send_note_message(
-                    self.session, self.connection, NoteMessage.blank()
-                )
+                await self.publish(None, self.connection, NoteMessage.blank())
         self.assertIs(type(failure.exception), expected)
         self.assertNotIn("private response", str(failure.exception))
         self.assertEqual([call[0] for call in self.calls], [method])

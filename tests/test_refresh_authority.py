@@ -443,8 +443,7 @@ class RefreshAdapterTests(unittest.IsolatedAsyncioTestCase):
         )
         for name in (
             "_request_board",
-            "_can_observe_board",
-            "_board_read_stamp",
+            "_capture_board_read",
             "BoardSubscription",
             "websocket_subscribe",
         ):
@@ -475,6 +474,13 @@ class RefreshAdapterTests(unittest.IsolatedAsyncioTestCase):
                     (9, "board_unavailable" if product == "Note" else "board_visibility_changed"),
                 ],
             )
+
+            visible = True
+            subscribe(self.hass, connection, request | {"id": 10})
+            namespace["_loaded_board"] = lambda *_: (entry, SimpleNamespace(product=product))
+            coordinator.update()
+            self.assertEqual(events[-1], (10, {"closed": True, "code": "board_unavailable"}))
+            self.assertFalse(connection.subscriptions)
 
     def test_native_capabilities_advertise_only_composed_observation_without_library_open(self):
         from custom_components.vestahome.frontend_targets import (

@@ -177,9 +177,9 @@ async def websocket_refresh(hass, connection, msg):
     if board is None:
         return
     entry, coordinator = board
-    stamp = _board_read_stamp(hass, entry)
+    read_error = _capture_board_read(hass, entry, coordinator)
     user = connection.user
-    if user is None or not user.is_admin or not _can_observe_board(hass, entry, coordinator):
+    if user is None or not user.is_admin or read_error():
         connection.send_error(msg["id"], "board_unavailable", "The selected board is not loaded.")
         return
     refresh_failed = False
@@ -192,16 +192,7 @@ async def websocket_refresh(hass, connection, msg):
         return
     except Exception:
         refresh_failed = True
-    current = _loaded_board(hass, entry.entry_id)
-    if current is None or current[0] is not entry or current[1] is not coordinator:
-        connection.send_error(msg["id"], "board_unavailable", "Board connection changed.")
-        return
-    if (
-        connection.user is not user
-        or not user.is_admin
-        or not _can_observe_board(hass, entry, coordinator)
-        or _board_read_stamp(hass, entry) != stamp
-    ):
+    if connection.user is not user or not user.is_admin or read_error():
         connection.send_error(msg["id"], "board_unavailable", "Board access changed.")
         return
     if refresh_failed or not coordinator.last_update_success:
@@ -225,31 +216,31 @@ async def websocket_get(hass, connection, msg):
     await _board_request(hass, connection, msg, writing=False)
 
 
-def _can_observe_board(hass, entry, _coordinator):
-    from .board_settings_host import board_visible
+def _capture_board_read(hass, entry, coordinator):
+    from .native_publication import capture_native_target
 
-    return board_visible(hass, entry.entry_id)
-
-
-def _board_read_stamp(hass, entry):
-    from .board_settings_host import board_visibility_stamp
-
-    return board_visibility_stamp(hass, entry.entry_id)
+    identity = entry.entry_id
+    return capture_native_target(
+        hass,
+        identity,
+        entry,
+        coordinator,
+        getattr(coordinator, "product", "Flagship"),
+        lambda: _loaded_board(hass, identity),
+    )
 
 
 class BoardSubscription:
     """One connection/entry-owned stream with idempotent synchronous cleanup."""
 
-    def __init__(self, hass, connection, message_id, entry, coordinator):
+    def __init__(self, hass, connection, message_id, entry, coordinator, read_error):
         from .board_settings_host import listen_board_visibility
 
-        self.hass = hass
         self.connection = connection
         self.message_id = message_id
-        self.entry = entry
         self.coordinator = coordinator
         self.user = connection.user
-        self.visibility_stamp = _board_read_stamp(hass, entry)
+        self.read_error = read_error
         self.active = True
         self.sequence = 0
         self.previous = None
@@ -283,15 +274,8 @@ class BoardSubscription:
         if user is None or user is not self.user or not user.is_admin:
             self.close("unauthorized")
             return
-        current = _loaded_board(self.hass, self.entry.entry_id)
-        if current is None or current[0] is not self.entry or current[1] is not self.coordinator:
-            self.close()
-            return
-        if (
-            not _can_observe_board(self.hass, self.entry, self.coordinator)
-            or _board_read_stamp(self.hass, self.entry) != self.visibility_stamp
-        ):
-            self.close("board_visibility_changed")
+        if code := self.read_error():
+            self.close(code)
             return
         state = _snapshot(self.coordinator)
         if state == self.previous:
@@ -315,10 +299,9 @@ def websocket_subscribe(hass, connection, msg):
     board = _request_board(hass, connection, msg)
     if board is None:
         return
-    if not _can_observe_board(hass, *board):
-        connection.send_error(
-            msg["id"], "board_visibility_changed", "The selected board is unavailable."
-        )
+    read_error = _capture_board_read(hass, *board)
+    if code := read_error():
+        connection.send_error(msg["id"], code, "The selected board is unavailable.")
         return
     if (
         sum(isinstance(value, BoardSubscription) for value in connection.subscriptions.values())
@@ -327,7 +310,7 @@ def websocket_subscribe(hass, connection, msg):
         connection.send_error(msg["id"], "subscription_limit", "Too many board subscriptions.")
         return
     try:
-        subscription = BoardSubscription(hass, connection, msg["id"], *board)
+        subscription = BoardSubscription(hass, connection, msg["id"], *board, read_error)
     except LocalApiError:
         connection.send_error(msg["id"], "subscription_limit", "Too many board subscriptions.")
         return

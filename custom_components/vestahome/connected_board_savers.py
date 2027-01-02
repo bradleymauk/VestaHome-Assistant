@@ -50,7 +50,6 @@ def read_many(connection, identities):
 def capture(catalog, access, identity, message, *, require_public=False):
     if is_blank_source(identity) or identity in catalog._ranks:
         return None
-    catalog.records.resolve_owner = access.owner
     try:
         resource, _revision = catalog.records.board_admission(catalog, identity)
     except LibraryError as error:

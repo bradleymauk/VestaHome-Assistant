@@ -4,6 +4,7 @@ import hashlib
 import json
 
 from .domain.connected_access import Resource, evaluate
+from .domain.connected_ownership import Ownership
 from .domain.hashtags import HashtagSet
 from .domain.library import LibraryError, LibraryItem
 from .domain.library_names import comparison_key, mutable_board_identity, saved_board_name
@@ -243,7 +244,6 @@ def board(repository, access, request, before_commit):
             if entry["deleted"] and entry["deleted_utc"] is None:
                 raise LibraryError("merge_deletion_time_unavailable")
             records.name_owner = access.principal.group
-            records.owner_scope, records.resolve_owner = access.owners, access.owner
             commands = CatalogMutations(catalog, new_id=repository.new_id, now=repository.now)
             key = comparison_key(entry["category"])
             category = (
@@ -294,7 +294,9 @@ def board(repository, access, request, before_commit):
                 tags=HashtagSet(entry.get("tags", [])),
             )
             records.write_item(item)
-            records.assign(item, access.principal.group, access.actor.client, False)
+            records.assign(
+                item, Ownership(access.principal.group, access.actor.client, False, item.id)
+            )
             from .connected_board_savers import record
 
             record(records.connection, item, access.actor)

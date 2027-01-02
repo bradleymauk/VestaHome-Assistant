@@ -11,8 +11,6 @@ from custom_components.vestahome.connected_board_settings import ConnectedBoardS
 from custom_components.vestahome.connected_library_authority import ServerActor
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.domain.shared_settings import SharedSettings
-from custom_components.vestahome.gateway_shared_settings import SharedSettingsGateway
-from custom_components.vestahome.shared_settings_host import SharedSettingsHost
 from custom_components.vestahome.shared_settings_store import SharedSettingsStore
 
 
@@ -75,16 +73,11 @@ async def start(runtime, directory, *, uninitialized=False):
         ),
     )
     settings = SharedSettings(json.dumps(document).encode())
-    store = SharedSettingsStore(directory / "shared-schedule-settings", settings.context)
+    store = SharedSettingsStore(directory / "shared-settings", settings.context)
     await runtime.execute(
         partial(store.initialize, settings, frozenset({target}), frozenset({"UTC"}))
     )
-    library.shared_settings = SharedSettingsGateway(
-        SharedSettingsHost(store, runtime.execute),
-        lambda: library.board_provisioning.host.current_bindings(),
-        {"UTC"},
-    )
-    private = BoardProvisioningStore(directory / "schedule-board-provisioning", settings.context)
+    private = BoardProvisioningStore(directory / "board-provisioning", settings.context)
     await runtime.execute(partial(private.initialize, SimpleNamespace(claim=current)))
     await runtime.execute(
         partial(
@@ -95,7 +88,6 @@ async def start(runtime, directory, *, uninitialized=False):
             SimpleNamespace(claim=current),
         )
     )
-    await library.async_attach_board_provisioning(private, {"demo-living"}, current)
     metadata = document["boards"][0]
     library.connected_board_settings = ConnectedBoardSettings(
         library,
@@ -124,7 +116,7 @@ async def start(runtime, directory, *, uninitialized=False):
     runtime.scheduler.resolve = lambda native: target_provider if native == "demo-living" else None
     library.connected_library.publications.resolve = runtime.scheduler.resolve
     library.scheduler = runtime.scheduler
-    await library.async_attach_connected_schedules(current)
+    await library.connected_board_settings.open(settings.context, current)
     if uninitialized:
         return
     await runtime.execute(library.service._schedules.initialize)

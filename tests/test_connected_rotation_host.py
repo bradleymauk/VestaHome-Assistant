@@ -15,6 +15,7 @@ from custom_components.vestahome.domain.rotations import (
     RotationEntry,
     RotationTransition,
 )
+from tests import role_fixture
 from tests import test_connected_scheduling as fixture
 from tests.rotation_evidence import recent_runs
 from tests.test_connected_library import ConnectedLibraryFixture, live
@@ -1180,7 +1181,8 @@ class ConnectedRotationTests(
             for approved in (False, True):
                 await self.worker(
                     partial(
-                        self.roles.set_approval,
+                        role_fixture.set_approval,
+                        self.roles,
                         self.roles.snapshot["revision"],
                         "alice",
                         approved,

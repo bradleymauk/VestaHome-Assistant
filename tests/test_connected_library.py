@@ -22,6 +22,7 @@ from custom_components.vestahome.connected_library_wire import HistoryRequest, d
 from custom_components.vestahome.connected_role_store import ConnectedRoleStore
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.connected_access import COLOR_FIELD, Resource
+from custom_components.vestahome.domain.connected_ownership import Ownership
 from custom_components.vestahome.domain.hashtags import HashtagSet
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.library_mutations import LibraryMutations
@@ -29,8 +30,9 @@ from custom_components.vestahome.domain.message import LogicalMessage, NoteMessa
 from custom_components.vestahome.domain.saved_rotation import ROOT_ID as ROTATION_ROOT
 from custom_components.vestahome.library_catalog_records import CatalogRecords
 from custom_components.vestahome.library_database import LibraryStorageError
-from custom_components.vestahome.library_records import LibraryRecords
+from custom_components.vestahome.library_records import ITEM_DETAIL_COLUMNS, LibraryRecords
 from custom_components.vestahome.library_tag_records import write as write_tags
+from tests import role_fixture
 from tests.catalog_fixture import catalog_installation
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -177,13 +179,15 @@ class ConnectedLibraryFixture:
     def item_arguments(self, item):
         return dict(identity=item["id"], revision=item["revision"])
 
-    def create_product_board(self, actor, name, product):
+    def create_product_board(self, actor, name, product, *, private=False):
         fields = {"product": "Note"} if product == "Note" else {}
         frame = NoteMessage.blank().to_data() if product == "Note" else self.message
         request = dict(
             command="create",
             generation=self.generation(),
-            arguments=dict(name=name, category_id=SAVED_CATEGORY_ID, message=frame),
+            arguments=dict(
+                name=name, category_id=SAVED_CATEGORY_ID, message=frame, private=private
+            ),
             **fields,
         )
         prepared = self.request(actor, "prepare", **request)
@@ -283,7 +287,9 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
                     with self.subTest(owner=owner):
                         value = self.roles.read()
                         group = value["computers"]["alice"]["group"]
-                        self.roles.set_role(value["revision"], group, "Admin", before_commit=live)
+                        role_fixture.set_role(
+                            self.roles, value["revision"], group, "Admin", before_commit=live
+                        )
                         fields = {"product": "Note"} if product == "Note" else {}
                         item = self.create_product_board(owner, f"{product} stale {owner}", product)
                         policy = self.request("alice", "policy")
@@ -302,7 +308,9 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
                             "alice", "prepare", **request, policy_revision=policy["policy_revision"]
                         )
                         value = self.roles.read()
-                        self.roles.set_role(value["revision"], group, "User", before_commit=live)
+                        role_fixture.set_role(
+                            self.roles, value["revision"], group, "User", before_commit=live
+                        )
                         before = self.repository.database._path.read_bytes()
                         with self.assertRaisesRegex(LibraryError, "connected_policy_changed"):
                             self.request(
@@ -408,7 +416,15 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
             ("Note", note, {"product": "Note", "include_details": True}),
         ):
             with self.subTest(product=product):
-                rows = self._permission_page("alice", options)
+                if product == "Note":
+                    with patch.object(Ownership, "as_data", side_effect=AssertionError("Owner")):
+                        rows = self._permission_page("alice", options)
+                    self.assertTrue(rows[key]["private"])
+                    self.assertNotIn("ownership", rows[key])
+                else:
+                    rows = self._permission_page("alice", options)
+                    self.assertTrue(rows[key]["ownership"]["private"])
+                    self.assertNotIn("private", rows[key])
                 self.assertTrue(rows[key]["can_delete"])
                 self.assertTrue(rows[key]["can_rename"])
                 self.assertTrue(rows[key]["can_recategorize"])
@@ -562,7 +578,7 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
         self.assertEqual(access["Flagship"], access["Note"])
         roles = self.roles.read()
         group = roles["computers"]["alice"]["group"]
-        self.roles.set_role(roles["revision"], group, "Owner", before_commit=live)
+        role_fixture.set_role(self.roles, roles["revision"], group, "Owner", before_commit=live)
         unchanged = self.generation()
         for product, (identity, request) in held.items():
             with self.subTest(product=product):
@@ -730,8 +746,12 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
                 "controller", "board_category_counts", **(binding | {"collection": str(uuid4())})
             )
         roles = self.roles.read()
-        self.roles.set_role(
-            roles["revision"], roles["computers"]["alice"]["group"], "Owner", before_commit=live
+        role_fixture.set_role(
+            self.roles,
+            roles["revision"],
+            roles["computers"]["alice"]["group"],
+            "Owner",
+            before_commit=live,
         )
         with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
             self.request("controller", "board_category_counts", **binding)
@@ -791,7 +811,7 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
         )
         value = self.roles.read()
         group = value["computers"]["alice"]["group"]
-        self.roles.set_role(value["revision"], group, "Owner", before_commit=live)
+        role_fixture.set_role(self.roles, value["revision"], group, "Owner", before_commit=live)
         with self.assertRaisesRegex(LibraryError, "connected_policy_changed"):
             self.request("alice", "prepare", **request, policy_revision=policy["policy_revision"])
         self.assertEqual(
@@ -834,12 +854,13 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
                 fields = dict(category_id=SAVED_CATEGORY_ID, message=frame)
                 source = change("create", name="Public", private=False, **fields)
                 private = change("create", name="Hidden", private=True, **fields)
+                change("set_tags", identity=source, revision="1", tags=["Visible"])
                 copy = change(
                     "copy",
                     name="Copy",
                     category_id=SAVED_CATEGORY_ID,
                     identity=source,
-                    revision="1",
+                    revision="2",
                     private=False,
                 )
                 change("overwrite", identity=copy, revision="1", message=frame)
@@ -851,13 +872,38 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
                     compact_moves=True,
                     **scope,
                 )
+                self._check_peer_content(request, source, private, copy, frame)
+
+    def _check_peer_content(self, request, source, private, copy, frame):
+        connect = self.repository.database._connect
+        reads = {"ownership": 0, "frame": 0}
+
+        def count(sql):
+            if sql.startswith(
+                "SELECT owner_group,creator_computer,private,lineage FROM item_ownership"
+            ):
+                reads["ownership"] += 1
+            elif sql.startswith(f"SELECT {ITEM_DETAIL_COLUMNS},"):
+                reads["frame"] += 1
+
+        def traced(**options):
+            connection = connect(**options)
+            connection.set_trace_callback(count)
+            return connection
+
+        # Every request must start cold, even when the generation is unchanged.
+        for attempt in (1, 2):
+            with patch.object(self.repository.database, "_connect", traced):
                 delta = self.request("bob", "library_peer_delta", **request)["delta"]
-                self.assertNotIn(private, str(delta))
-                self.assertNotIn("_last_saver", str(delta))
-                rows = {row["id"]: row for row in delta["entries"]}
-                self.assertEqual(rows[source]["message"], frame)
-                self.assertEqual(rows[copy]["revision"], "2")
-                self.assertTrue(all(not row["ownership"]["private"] for row in rows.values()))
+            self.assertNotIn(private, str(delta))
+            self.assertNotIn("_last_saver", str(delta))
+            rows = {row["id"]: row for row in delta["entries"]}
+            self.assertEqual(set(rows), {source, copy})
+            self.assertEqual(rows[source]["message"], frame)
+            self.assertEqual(rows[source]["tags"], ["Visible"])
+            self.assertEqual(rows[copy]["revision"], "2")
+            self.assertTrue(all(not row["ownership"]["private"] for row in rows.values()))
+            self.assertEqual(reads, {"ownership": 2 * attempt, "frame": 2 * attempt})
 
     def test_note_peer_moves_are_receipt_backed_and_product_and_visibility_scoped(self):
         category = self.execute("alice", "add_category", {"name": "Peer Note destination"})[
@@ -1553,13 +1599,13 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
                 records, new_id=self.repository.new_id, now=self.repository.now
             )
             note = commands.create("Note record", category_id, NoteMessage.blank())
-            records.assign(note, None, None, False)
+            records.assign(note, Ownership(None, None, False, note.id))
             next_note = commands.create("Another Note", category_id, NoteMessage.blank())
-            owner, creator, _, _ = records.ownership(flagship_id)
-            records.assign(next_note, owner, creator, True)
+            owner = records.ownership(flagship_id)
+            records.assign(next_note, replace(owner, private=True, lineage=next_note.id))
             write_tags(records, next_note.id, HashtagSet(["NoteTag"]))
             archived = commands.create("Archived Note", category_id, NoteMessage.blank())
-            records.assign(archived, owner, creator, False)
+            records.assign(archived, replace(owner, private=False, lineage=archived.id))
             commands.delete(archived.id, archived.revision)
             connection.execute("UPDATE collection SET generation=generation+1 WHERE singleton=1")
             connection.execute("COMMIT")
@@ -2299,7 +2345,7 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
         prepared, generation = self.prepare("alice", "rename", args)
         value = self.roles.read()
         group = value["computers"]["alice"]["group"]
-        self.roles.set_role(value["revision"], group, "Owner", before_commit=live)
+        role_fixture.set_role(self.roles, value["revision"], group, "Owner", before_commit=live)
         with self.assertRaisesRegex(LibraryError, "connected_policy_changed"):
             self.request(
                 "alice",
@@ -2313,7 +2359,7 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
         with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
             self.request("bob", "reconcile", token=prepared["token"])
         value = self.roles.read()
-        self.roles.set_approval(value["revision"], "alice", False, before_commit=live)
+        role_fixture.set_approval(self.roles, value["revision"], "alice", False, before_commit=live)
         with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
             self.request("alice", "get", identity=item["id"])
 

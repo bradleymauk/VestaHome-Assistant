@@ -18,11 +18,13 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from custom_components.vestahome.attribution_store import AttributionStore
+from custom_components.vestahome.board_provisioning_host import BoardProvisioningHost
 from custom_components.vestahome.board_provisioning_store import BoardProvisioningStore
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.domain.shared_settings import SharedSettings
+from custom_components.vestahome.gateway_board_provisioning import BoardProvisioningGateway
 from custom_components.vestahome.gateway_client_host import _dispatch
 from custom_components.vestahome.gateway_shared_settings import BoardBindings, SharedSettingsGateway
 from custom_components.vestahome.library_host import DATA_KEY as LIBRARY_KEY
@@ -76,6 +78,14 @@ class Peer:
             "history": fixture.identity.history,
             "identityRevision": str(fixture.identity.revision),
         }
+
+    async def open_provisioning(self, store):
+        # The protocol-only peer has a preconfigured settings participant
+        # and no native Settings installation owner.
+        host = BoardProvisioningHost(store, self.fixture.execute)
+        await host.load_bindings(frozenset({"board-a"}), lambda: None)
+        self.library.shared_settings.bindings = host.current_bindings
+        self.library.board_provisioning = BoardProvisioningGateway(host)
 
     def library_digest(self):
         path = self.library.service._repository.database._path
@@ -559,9 +569,7 @@ class Peer:
                 store.bind(BOARD, "board-a", frozenset({"board-a"}), Permit())
 
             await fixture.execute(initialize_provisioning)
-            await self.library.async_attach_board_provisioning(
-                store, frozenset({"board-a"}), lambda: None
-            )
+            await self.open_provisioning(store)
             self.provisioning_enabled = True
             return {"ready": True}
         if operation == "provisioning-reopen":
@@ -571,9 +579,7 @@ class Peer:
             store = BoardProvisioningStore(
                 participant.host.store.directory, participant.host.store.context
             )
-            await self.library.async_attach_board_provisioning(
-                store, frozenset({"board-a"}), lambda: None
-            )
+            await self.open_provisioning(store)
             return {
                 "bound": dict(self.library.board_provisioning.host.current_bindings().native)
                 == {BOARD: "board-a"}

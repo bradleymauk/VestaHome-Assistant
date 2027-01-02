@@ -8,7 +8,7 @@ from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.connected_access import COLOR_FIELD
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.library_records import LibraryRecords
-from tests.test_connected_library import CANDLE, ConnectedLibraryFixture
+from tests.test_connected_library import CANDLE, ConnectedLibraryFixture, live
 
 
 class ConnectedLibraryDeltaTests(ConnectedLibraryFixture, unittest.TestCase):
@@ -169,21 +169,65 @@ class ConnectedLibraryDeltaTests(ConnectedLibraryFixture, unittest.TestCase):
             self.assertIsNone(self.peer_read(self.generation()))
         self.assertIn("reason=generation_window", captured.output[0])
 
-    def test_flagship_metadata_peer_reply_does_not_decode_frames(self):
-        public = self.create("bob", "Edited public Board")
-        private = self.create("bob", "Edited private Board", private=True)
+    def test_linked_board_pages_and_peer_edits_agree_without_decoding_frames(self):
+        for product in ("Flagship", "Note"):
+            with self.subTest(product=product):
+                self._linked_board_edits(product)
+
+    def _linked_board_edits(self, product):
+        scope = {"product": product} if product == "Note" else {}
+        public = self.create_product_board("bob", "Edited public Board", product)
+        private = self.create_product_board("bob", "Edited private Board", product, private=True)
+        page = dict(presentation=True, users_only=True, include_permissions=True, **scope)
+        self.assertNotIn(private["id"], str(self.request("alice", "items", **page)))
+        roles = self.roles.read()
+        source = roles["computers"]["bob"]["group"]
+        target = roles["computers"]["alice"]["group"]
+        self.roles.change(
+            roles["revision"], lambda document: document["aliases"].update({source: target}), live
+        )
         base = self.generation()
         for board in (public, private):
-            self.execute("bob", "set_tags", self.item_arguments(board) | {"tags": ["PeerEdit"]})
-        delta = self.peer_read(base, compact=True, board_metadata=True, users_only=True)
+            request = dict(
+                command="set_tags",
+                arguments=self.item_arguments(board) | {"tags": ["PeerEdit"]},
+                generation=self.generation(),
+                **scope,
+            )
+            token = self.request("bob", "prepare", **request)["token"]
+            self.request("bob", "execute", token=token, confirmed=False, **request)
+        current = self.request("alice", "get", identity=private["id"], **scope)
+        self.assertEqual(current["ownership"], private["ownership"])
+        self.assertEqual(current["ownership"]["creator_computer"], "bob")
+        with patch.object(LibraryRecords, "item", side_effect=AssertionError("Frame read")):
+            rows = self.request("alice", "items", **page)["entries"]
+            row = next(entry for entry in rows if entry["id"] == private["id"])
+            self.assertTrue(row["can_set_tags"])
+            if scope:
+                self.assertTrue(row["private"])
+                self.assertNotIn("ownership", row)
+            else:
+                self.assertEqual(row["ownership"], private["ownership"])
+                self.assertNotIn("private", row)
+            options = dict(compact=True, board_metadata=True, users_only=True, **scope)
+            delta = self.peer_read(base, **options)
+            peer = self.peer_read(base, actor="admin", **options)
+        roles = self.roles.read()
+        self.roles.change(roles["revision"], lambda doc: doc["aliases"].clear(), live)
+        self.assertNotIn(private["id"], str(self.request("alice", "items", **page)))
+        self.assertIsNotNone(delta)
         self.assertEqual(delta["entries"], [])
-        (edit,) = delta["board_edits"]
+        self.assertEqual(
+            {entry["id"] for entry in delta["board_edits"]}, {public["id"], private["id"]}
+        )
+        self.assertEqual(delta["active_counts"]["active"], "2")
+        self.assertEqual(peer["active_counts"]["active"], "1")
+        (edit,) = peer["board_edits"]
         self.assertEqual(
             (edit["id"], edit["revision"], edit["tags"]), (public["id"], "2", ["PeerEdit"])
         )
-        self.assertEqual(delta["active_counts"]["active"], "1")
-        self.assertNotIn("message", str(delta))
-        self.assertNotIn(private["id"], str(delta))
+        self.assertNotIn("message", str(peer))
+        self.assertNotIn(private["id"], str(peer))
 
     def peer_read(self, base, actor="alice", revision=None, *, compact=False, **options):
         policy = self.request(actor, "policy")
@@ -368,6 +412,7 @@ class ConnectedLibraryDeltaTests(ConnectedLibraryFixture, unittest.TestCase):
         self.assertEqual([entry["id"], entry["revision"]], moved["references"][0])
         self.assertEqual(entry["category_id"], target)
         self.assertTrue(entry["is_original"])
+        self.assertEqual(entry["tags"], [])
         self.assertFalse(entry["hidden"] or entry["purged"])
         self.assertNotIn("message", entry)
         self.assertEqual(

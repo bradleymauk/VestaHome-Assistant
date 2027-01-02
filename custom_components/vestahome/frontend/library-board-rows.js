@@ -1,4 +1,4 @@
-import {appendLibraryRecordPreviewBadges,appendRecordListFrame,paintBoardRowCategory} from './record-row.js';
+import {appendLibraryRecordPreviewBadges,appendRecordListFrame,isPrivateRecord,paintBoardRowCategory} from './record-row.js';
 import {matchesProjectionValue,reconcileCategoryRows,retainedProjectionRow} from './library-layout.js';
 import {matchesLibraryBoardRecord} from './library-client.js';
 import {authorBadge} from './author-badge.js';
@@ -42,7 +42,7 @@ export function reconcileInlineBoardPreview(previous,host,item,{context,display,
   const repaint=!reuse||previous.revision!==item.revision||previous.display!==display
     ||previous.variant!==variant||previous.renderer!==renderer||!matchesProjectionValue(previous.cells,cells);
   const attribution=JSON.stringify([item.is_original,item.author,item.author_accent,item.captured_utc,
-    item.private,item.ownership?.private,synced]);
+    isPrivateRecord(item),synced]);
   let badges=previous?.badges??[];
   if(repaint)paint(element,item.message);
   if(repaint||previous.attribution!==attribution){
@@ -104,7 +104,7 @@ export function libraryBoardRecordRow(item,button,{deleted=false,name=item.name,
 function boardRecordMetadataSignature(item,synced){
   return {
     identity:JSON.stringify([item.name,item.author,item.author_accent,item.captured_utc,item.deleted_utc]),
-    category:JSON.stringify([item.category_name,item.private,item.ownership?.private,synced]),
+    category:JSON.stringify([item.category_name,isPrivateRecord(item),synced]),
     name:item.name,
   };
 }

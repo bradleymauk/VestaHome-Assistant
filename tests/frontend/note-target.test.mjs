@@ -469,7 +469,7 @@ for(const lateReceipt of [false,true])test(`A reviewed missing Note receipt ${la
   await publish(note);
   await note.selection.refresh(()=>false);
   assert.equal(canPublishEditor(note.selection.workspace),false);
-  await note.selection.refresh(()=>{committed=lateReceipt;return true;});
+  await note.selection.refresh(review=>{assert.deepEqual(review.current,frame);committed=lateReceipt;return true;});
   assert.equal(canPublishEditor(note.selection.workspace),true);
   assert.match(note.notice,lateReceipt?/Published/:/acknowledged/);
   assert.equal(commands.filter(command=>command.type==='vestahome/send').length,1);
@@ -866,6 +866,16 @@ test(`${product} ${virtual?'Playground':'hardware'} uses the reviewed permit aft
   const adapter=w=>w.selectedBoard.activeAdapter??w.session;
   const first=open(true);
   await first.selectedBoard.connect();
+  const held=Promise.withResolvers(),read=hass.callWS;
+  hass.callWS=()=>held.promise;
+  const refresh=first.selectedBoard.refresh();
+  assert.deepEqual(first.selectedBoard.currentFrame,frame);
+  assert.deepEqual(first.selectedBoard.readiness,{ready:false,schedule:false,publish:false});
+  assert.equal(await publishEditorDraft(first),false);
+  held.resolve(snapshot?{target_id:target.entry_id,visible:true,frame,revision:1}:first.session.state);
+  assert.equal(await refresh,true);
+  hass.callWS=read;
+  assert.deepEqual(first.selectedBoard.readiness,{ready:true,schedule:true,publish:true});
   first.draft.load(frame,values,source);
   assert.equal(canPublishEditor(first),true);
   assert.equal(await publishEditorDraft(first),false);
@@ -992,6 +1002,9 @@ test('Alternate Rotation Current observes invalidations, hiding and late reads w
   assert.equal(preview.canSchedule(),false);
   pending=false;assert.equal(preview.canSchedule(),true);
   invalidate('3');await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(observation.visibleSnapshot.revision,3);
+  assert.deepEqual(observation.readiness,{ready:false,schedule:false,publish:false});
+  assert.equal(preview.canSchedule(),false);
   const drained=observation.watch.drain();
   preview.retireObservation();retired.resolve({...reply,revision:4});await drained;
   assert.equal(reads,4);assert.equal(preview.canSchedule(),false);

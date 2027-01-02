@@ -27,6 +27,7 @@ from custom_components.vestahome.schedule_store import ScheduleStore
 from custom_components.vestahome.schedule_wire import dispatch
 from custom_components.vestahome.shared_settings_host import SharedSettingsHost
 from custom_components.vestahome.shared_settings_store import SharedSettingsStore
+from tests import role_fixture
 from tests.catalog_fixture import catalog_installation
 from tests.schedule_due_fixture import review_due, target_change
 from tests.test_connected_library import ConnectedLibraryFixture, live
@@ -799,7 +800,14 @@ class ConnectedScheduleTests(
 
         roles = await self.worker(self.roles.read)
         await self.worker(
-            partial(self.roles.set_approval, roles["revision"], "alice", False, before_commit=live)
+            partial(
+                role_fixture.set_approval,
+                self.roles,
+                roles["revision"],
+                "alice",
+                False,
+                before_commit=live,
+            )
         )
         await review_due(self.library.note_playground, due, review_owned=review_execution)
         paused = await self.send("bob", "schedules", product="Note")
@@ -1782,8 +1790,8 @@ class ConnectedScheduleTests(
         def revoke_after_read(*, original):
             self.assertEqual(original, arguments["operation"])
             state = read(original=original)
-            self.roles.set_approval(
-                self.roles.read()["revision"], "alice", False, before_commit=live
+            role_fixture.set_approval(
+                self.roles, self.roles.read()["revision"], "alice", False, before_commit=live
             )
             return state
 
@@ -1796,7 +1804,14 @@ class ConnectedScheduleTests(
             await self.send("admin", "schedule_original", **arguments)
         roles = await self.worker(self.roles.read)
         await self.worker(
-            partial(self.roles.set_approval, roles["revision"], "alice", True, before_commit=live)
+            partial(
+                role_fixture.set_approval,
+                self.roles,
+                roles["revision"],
+                "alice",
+                True,
+                before_commit=live,
+            )
         )
         with patch.object(reopened, "read_snapshot", wraps=read) as snapshots:
             receipt = await self.send("alice", "schedule_original", **arguments)
@@ -2178,8 +2193,8 @@ class ConnectedScheduleTests(
 
             self.roles.change(self.roles.read()["revision"], same_group, live)
             revision = self.roles.read()["revision"]
-            self.roles.set_approval(revision, "alice", False, before_commit=live)
-            self.roles.set_approval(revision + 1, "alice", True, before_commit=live)
+            role_fixture.set_approval(self.roles, revision, "alice", False, before_commit=live)
+            role_fixture.set_approval(self.roles, revision + 1, "alice", True, before_commit=live)
             return type(self.roles)(self.roles.path).read()["schedule_revocations"]["alice"]
 
         stamp = await self.worker(cycle_approval)
@@ -2274,7 +2289,8 @@ class ConnectedScheduleTests(
                 for approved in (False, True):
                     await self.worker(
                         partial(
-                            self.roles.set_approval,
+                            role_fixture.set_approval,
+                            self.roles,
                             self.roles.snapshot["revision"],
                             "alice",
                             approved,

@@ -1,6 +1,6 @@
 import {watchRefresh} from './refresh-subscription.js';
 import {libraryError,openLibraryPresentation,retainedCapturedTime} from './library-client.js';
-import {boardCursorScope,captureBoardPage,verifiedSavedBoardEdit,projectSavedBoardMetadataWindow,libraryMoveFloor,onlyLibraryMovesSince,projectBoardPeerWindow,rebaseBoardCursors} from './library-move-projection.js';
+import {boardPageQuery,captureBoardPage,verifiedSavedBoardEdit,projectSavedBoardMetadataWindow,libraryMoveFloor,onlyLibraryMovesSince,projectBoardPeerWindow,rebaseBoardCursors} from './library-move-projection.js';
 
 import {activeLibraryClient,captureBrowserAuthority} from './record-read-scope.js';
 
@@ -30,7 +30,7 @@ export async function readSavedBoardEdit(surface,scope,rows,{command,args},resul
 // Keep the visible query and its counts on a single generation. A rejected
 // interval or cursor owns exactly one scoped refill, never an aggregate read.
 export async function reconcileBoardWindow({client,scope,policy,check,categories,cursors,
-  usersOnly,category,savedId,trashed,rows,advance,adopt,refill,canProject=true}){
+  category,savedId,trashed,rows,advance,adopt,refill,canProject=()=>true}){
   check();
   if(!scope?.authority||!policy)return refill();
   const {generation,authority}=scope;
@@ -39,11 +39,13 @@ export async function reconcileBoardWindow({client,scope,policy,check,categories
   if(client.unresolved||categories?.generation!==generation||categories.next_cursor)return refill();
   if(onlyLibraryMovesSince(policy,libraryMoveFloor(client.product,'rotations'),generation))
     return advance()?true:refill(policy);
-  if(!canProject||!client.readPeerChanges||scope.category_id!==category||Boolean(scope.trashed)!==trashed)return refill();
+  const rename=onlyLibraryMovesSince(policy,libraryMoveFloor(client.product,'renames'),generation);
+  if(!canProject(rename)||!client.readPeerChanges||scope.category_id!==category||Boolean(scope.trashed)!==trashed)return refill();
   const base={collection:authority.collection,generation};
-  const rebased=rebaseBoardCursors(cursors,base,policy.generation,boardCursorScope(client,scope));
+  const query=boardPageQuery(client,scope);
+  const rebased=rebaseBoardCursors(cursors,base,policy.generation,query.cursor(true));
   if(!rebased)return refill();
-  const delta=await client.readPeerChanges(policy,'boards',generation,check,usersOnly===undefined?{}:{usersOnly});
+  const delta=await client.readPeerChanges(policy,'boards',generation,check,rename?{}:{usersOnly:query.usersOnly});
   check();
   const changes=delta?.renames??delta?.edits??delta?.rows;
   if(!changes)return refill();

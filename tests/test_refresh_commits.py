@@ -12,6 +12,7 @@ from custom_components.vestahome.domain.publication import PublishStatus
 from custom_components.vestahome.history_repository import HistoryRepository
 from custom_components.vestahome.schedule_store import ScheduleStore
 from custom_components.vestahome.shared_settings_store import SharedSettingsStore
+from tests import role_fixture
 from tests.test_history_repository import capture
 from tests.test_scheduling import NOW, definition, request
 from tests.test_shared_settings import BOARDS, CONTEXT, ZONES, Permit, initial, next_state
@@ -25,7 +26,7 @@ class RefreshCommitOwnerTests(unittest.TestCase):
 
     def test_computer_reapproval_signal_observes_committed_role_snapshot(self):
         store = ConnectedRoleStore(self.directory / "computers")
-        store.enroll(0, "client-a", "user-a", "token-a", before_commit=lambda: None)
+        role_fixture.enroll(store, 0, "client-a", "user-a", "token-a", before_commit=lambda: None)
 
         def observe(scopes):
             self.signals.append((scopes, store.snapshot))
