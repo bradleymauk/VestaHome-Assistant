@@ -763,7 +763,7 @@ each selected contract. `contracts/` contains byte-for-byte LF snapshots, not a
 second specification owner. The pinned WPF AppText source subset additionally
 owns matching command-bar wording/case, generated into shared-labels.js; HA-only
 messages remain local. Normal tests/checks never download or update these inputs.
-The main baseline at a62e4df974cf7cb80198396b8be27c6ad125d409 includes
+The main baseline at 80bd27f63b375d993db4b8147b1084cb67eac732 includes
 Library category previews, Rotation target changes, final-cell Backspace,
 the shared Quiet Hours labels, seven-color random Color Field vectors,
 Flagship and Note configuration file versions, and Schedule attribution rules.
